@@ -490,8 +490,9 @@ export function useStorage() {
           });
           setTags(unique);
           safeSetItem(`hub_user_${user.uid}_tags`, JSON.stringify(unique));
-        } else {
-          DEFAULT_TAGS.forEach(t => fbSet('tags', t.id, t));
+        } else if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) {
+          // Cache can be empty while the server is still loading.
+          // Never enqueue default writes automatically from a listener.
           setTags(DEFAULT_TAGS);
         }
       }, (err) => {
@@ -518,8 +519,7 @@ export function useStorage() {
           });
           setCategories(unique);
           safeSetItem(`hub_user_${user.uid}_categories`, JSON.stringify(unique));
-        } else {
-          DEFAULT_CATEGORIES.forEach(c => fbSet('categories', c.id, c));
+        } else if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) {
           setCategories(DEFAULT_CATEGORIES);
         }
       }, (err) => {
@@ -621,8 +621,7 @@ export function useStorage() {
           const ordered = orderPurchaseStatuses(unique);
           setStatuses(ordered);
           safeSetItem(`hub_user_${user.uid}_statuses`, JSON.stringify(ordered));
-        } else {
-          DEFAULT_STATUSES.forEach(s => fbSet('statuses', s.id, s));
+        } else if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) {
           setStatuses(DEFAULT_STATUSES);
         }
       }, (err) => {
@@ -643,19 +642,14 @@ export function useStorage() {
           setProfilePresets(unique);
           profilePresetsRef.current = unique;
           safeSetItem(`hub_user_${user.uid}_profile_presets`, JSON.stringify(unique));
-        } else {
-          const savedPresets = safeGetItem(`hub_user_${user.uid}_profile_presets`);
-          const localPresets = safeParse(savedPresets, null);
-          const baseList = (Array.isArray(localPresets) && localPresets.length > 0)
-            ? localPresets
-            : [...DEFAULT_PROFILE_PRESETS];
-
-          const initialPresets = deduplicatePresets(baseList);
-
-          initialPresets.forEach(p => fbSet('profilePresets', p.id, p));
-          setProfilePresets(initialPresets);
-          profilePresetsRef.current = initialPresets;
-          safeSetItem(`hub_user_${user.uid}_profile_presets`, JSON.stringify(initialPresets));
+        } else if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) {
+          // Keep cached presets available for recovery, but never republish
+          // the entire cache on sign-in or before a server response.
+          const saved = safeParse<ProfilePreset[]>(safeGetItem(`hub_user_${user.uid}_profile_presets`), []);
+          const preserved = Array.isArray(saved) && saved.length ? saved : DEFAULT_PROFILE_PRESETS;
+          const safePresets = deduplicatePresets(preserved);
+          setProfilePresets(safePresets);
+          profilePresetsRef.current = safePresets;
         }
       }, (err) => {
         handleFirestoreError(err, OperationType.GET, `users/${user.uid}/profilePresets`);
