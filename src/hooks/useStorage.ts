@@ -169,6 +169,7 @@ export function useStorage() {
   const [cloudPendingWrites, setCloudPendingWrites] = useState(false);
   const [queuedMutationCount, setQueuedMutationCount] = useState(0);
   const [firebasePendingWrites, setFirebasePendingWrites] = useState(false);
+  const [missingCloudMediaCount, setMissingCloudMediaCount] = useState(0);
   // Only descriptive metadata. Never expose credentials or images in logs.
   const [pendingPlatformDetails, setPendingPlatformDetails] = useState<Array<{
     name: string; approximateKiB: number; unusuallyLarge: boolean;
@@ -312,6 +313,7 @@ export function useStorage() {
       setCloudSyncStatus('checking');
       setQueuedMutationCount(0);
       setFirebasePendingWrites(false);
+      setMissingCloudMediaCount(0);
       setPendingPlatformDetails([]);
       hydratedMediaRef.current = new Map();
       resolvedCloudMediaRef.current = new Map();
@@ -648,6 +650,7 @@ export function useStorage() {
             return value;
           });
         }
+        setMissingCloudMediaCount(unresolvedRefs.size);
         for (const mediaRef of unresolvedRefs) {
           if (fetchingCloudMediaRef.current.has(mediaRef)) continue;
           const lastFailure = mediaFetchFailuresRef.current.get(mediaRef) || 0;
@@ -661,6 +664,8 @@ export function useStorage() {
               const image = await resolveCloudMediaReference(uid, await currentUser.getIdToken(), mediaRef);
               if (!auth.currentUser || auth.currentUser.uid !== uid) return;
               resolvedCloudMediaRef.current.set(mediaRef, image);
+              setMissingCloudMediaCount(count => Math.max(0, count - 1));
+              setCloudSyncError(previous => previous === 'Algumas imagens ainda não foram carregadas neste dispositivo.' ? null : previous);
               hydratedMediaRef.current.set(image, mediaRef);
               setPlatforms(previous => {
                 const next = previous.map(platform => hydratePlatformMedia(
@@ -1718,7 +1723,7 @@ export function useStorage() {
     isDemoActive, setDemoActive,
     cloudSyncStatus, cloudPendingWrites, cloudLastConfirmed, cloudProfileCount,
     cloudPlatformCount, cloudSyncError, cloudChecking, verifyCloudSync,
-    queuedMutationCount, firebasePendingWrites, pendingPlatformDetails, retryCloudSync, cloudRetrying, cloudRetryMessage,
+    queuedMutationCount, firebasePendingWrites, missingCloudMediaCount, pendingPlatformDetails, retryCloudSync, cloudRetrying, cloudRetryMessage,
   }), [
     tags, addTag, updateTag, deleteTag,
     categories, addCategory, updateCategory, deleteCategory, saveCategories,
@@ -1732,6 +1737,6 @@ export function useStorage() {
     isDemoActive, setDemoActive,
     cloudSyncStatus, cloudPendingWrites, cloudLastConfirmed, cloudProfileCount,
     cloudPlatformCount, cloudSyncError, cloudChecking, verifyCloudSync,
-    queuedMutationCount, firebasePendingWrites, pendingPlatformDetails, retryCloudSync, cloudRetrying, cloudRetryMessage
+    queuedMutationCount, firebasePendingWrites, missingCloudMediaCount, pendingPlatformDetails, retryCloudSync, cloudRetrying, cloudRetryMessage
   ]);
 }
