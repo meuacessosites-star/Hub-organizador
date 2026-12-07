@@ -7,6 +7,9 @@ interface SyncDiagnosticProps {
   isGuest: boolean;
   status: 'checking' | 'online' | 'cache' | 'error';
   pending: boolean;
+  queuedChanges: number;
+  firebasePending: boolean;
+  onRetry: () => void;
   lastConfirmed: string | null;
   localPlatforms: number;
   localProfiles: number;
@@ -27,15 +30,18 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
     try { return !!localStorage.getItem(`hub_user_${props.uid}_platforms_recovery`); }
     catch { return false; }
   })();
+  const pendingCount = props.queuedChanges;
+  const pendingFromFirebase = props.firebasePending;
+  const isPending = pendingCount > 0 || pendingFromFirebase;
   const label = props.isGuest
     ? 'Apenas neste dispositivo'
-    : props.status === 'online' && !props.pending ? 'Servidor conectado'
+    : props.status === 'online' && !isPending ? 'Servidor conectado'
     : props.status === 'online' ? 'Alterações pendentes'
     : props.status === 'checking' ? 'Verificando conexão'
     : props.status === 'cache' ? 'Exibindo dados locais'
     : 'Falha de sincronização';
   const Icon = props.isGuest || props.status === 'error' || props.status === 'cache'
-    ? CloudOff : props.status === 'online' && !props.pending ? CheckCircle2 : Cloud;
+    ? CloudOff : props.status === 'online' && !isPending ? CheckCircle2 : Cloud;
 
   return (
     <section className="max-w-full min-w-0 -mt-8 rounded-xl border border-neutral-200/70 dark:border-white/10 bg-white/70 dark:bg-white/[0.025] px-3 py-2.5 text-xs">
@@ -65,7 +71,13 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
             <div><span className="text-neutral-500">No servidor: </span>{props.serverPlatforms ?? '—'} plataformas · {props.serverProfiles ?? '—'} contas</div>
             <div className="sm:col-span-2"><span className="text-neutral-500">Última confirmação: </span>{props.lastConfirmed ? new Date(props.lastConfirmed).toLocaleString('pt-BR') : 'Ainda não confirmada'}</div>
           </div>
-          {props.pending && <p className="text-amber-600 dark:text-amber-400">Existem alterações locais ainda pendentes de confirmação pelo servidor.</p>}
+          {isPending && (
+            <div className="space-y-1 text-amber-600 dark:text-amber-400 text-[11px]">
+              {pendingCount > 0 && <p><strong>{pendingCount}</strong> alteração(ões) do aplicativo aguardando envio. Elas ficam guardadas neste navegador.</p>}
+              {pendingFromFirebase && <p>O Firebase ainda não confirmou uma gravação feita neste aparelho.</p>}
+              <p>Ter o mesmo número de contas no servidor não significa que todas as edições foram salvas.</p>
+            </div>
+          )}
           {props.error && <p className="text-rose-600 dark:text-rose-400">{props.error}</p>}
           {recoveryExists && (
             <p className="flex gap-1.5 text-amber-600 dark:text-amber-400">
@@ -73,12 +85,21 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
               Foi preservada uma cópia local de dados divergentes. Não limpe os dados deste navegador até conferir a recuperação.
             </p>
           )}
-          <button type="button" onClick={props.onVerify} disabled={props.isGuest || props.checking}
-            className="inline-flex items-center gap-2 rounded-lg border border-indigo-500/30 text-indigo-600 dark:text-indigo-400 font-semibold px-3 py-2 disabled:opacity-50">
-            <RefreshCw className={`w-3.5 h-3.5 ${props.checking ? 'animate-spin' : ''}`}/>
-            {props.checking ? 'Consultando servidor…' : 'Conferir dados da nuvem'}
-          </button>
-          <p className="text-[10px] text-neutral-500">Esta verificação é somente leitura: não adiciona, apaga nem substitui registros.</p>
+          <div className="flex flex-wrap gap-2">
+            {isPending && !props.isGuest && (
+              <button type="button" onClick={props.onRetry}
+                className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 text-white font-semibold px-3 py-2">
+                <RefreshCw className="w-3.5 h-3.5"/>
+                Tentar sincronizar
+              </button>
+            )}
+            <button type="button" onClick={props.onVerify} disabled={props.isGuest || props.checking}
+              className="inline-flex items-center gap-2 rounded-lg border border-indigo-500/30 text-indigo-600 dark:text-indigo-400 font-semibold px-3 py-2 disabled:opacity-50">
+              <RefreshCw className={`w-3.5 h-3.5 ${props.checking ? 'animate-spin' : ''}`}/>
+              {props.checking ? 'Consultando servidor…' : 'Conferir dados da nuvem'}
+            </button>
+          </div>
+          <p className="text-[10px] text-neutral-500">Consultar a nuvem é somente leitura. Tentar sincronizar reenvia as alterações pendentes sem apagar registros.</p>
         </div>
       )}
     </section>
