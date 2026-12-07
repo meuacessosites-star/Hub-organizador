@@ -3,7 +3,7 @@ import { Tag, Category, Platform, Status, Profile, Purchase, ProfilePreset } fro
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { db, auth } from '../firebase';
-import { collection, doc, onSnapshot, setDoc, deleteDoc } from 'firebase/firestore';
+import { collection, doc, onSnapshot, setDoc, deleteDoc, getDocsFromServer } from 'firebase/firestore';
 import { safeParse, safeSetItem, safeGetItem, safeRemoveItem, orderPurchaseStatuses } from '../lib/utils';
 import { handleFirestoreError, OperationType } from '../utils/firebaseErrors';
 
@@ -162,6 +162,13 @@ export function useStorage() {
   const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
   
   const [platforms, setPlatforms] = useState<Platform[]>([]);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<'checking' | 'online' | 'cache' | 'error'>('checking');
+  const [cloudPendingWrites, setCloudPendingWrites] = useState(false);
+  const [cloudLastConfirmed, setCloudLastConfirmed] = useState<string | null>(null);
+  const [cloudProfileCount, setCloudProfileCount] = useState<number | null>(null);
+  const [cloudPlatformCount, setCloudPlatformCount] = useState<number | null>(null);
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+  const [cloudChecking, setCloudChecking] = useState(false);
   
   const [statuses, setStatuses] = useState<Status[]>(DEFAULT_STATUSES);
 
@@ -258,6 +265,11 @@ export function useStorage() {
     if (!user) {
       console.log('useStorage: Logged out, resetting states to avoid data leakage');
       isStorageInitializedRef.current = false;
+      setCloudSyncStatus('checking');
+      setCloudLastConfirmed(null);
+      setCloudProfileCount(null);
+      setCloudPlatformCount(null);
+      setCloudSyncError(null);
       setIsDemoActive(false);
       realDataRef.current = null;
       setTags(DEFAULT_TAGS);
@@ -480,6 +492,15 @@ export function useStorage() {
 
         checkRemoteChangesAndNotify('platforms', snap);
 
+        setCloudPendingWrites(snap.metadata.hasPendingWrites);
+        setCloudSyncStatus(snap.metadata.fromCache ? 'cache' : 'online');
+        if (!snap.metadata.fromCache) {
+          setCloudLastConfirmed(new Date().toISOString());
+          setCloudSyncError(null);
+          setCloudPlatformCount(snap.size);
+          setCloudProfileCount(snap.docs.reduce((total, entry) => total + ((entry.data() as Platform).profiles || []).length, 0));
+        }
+
         // Firestore may first deliver an incomplete/offline IndexedDB cache.
         // Do not erase a more complete local copy before a server response.
         if (snap.metadata.fromCache && localPlats.length > 0) return;
@@ -516,6 +537,8 @@ export function useStorage() {
         safeSetItem(`hub_user_${user.uid}_platforms`, JSON.stringify(cloudPlats));
       }, (err) => {
         handleFirestoreError(err, OperationType.GET, `users/${user.uid}/platforms`);
+        setCloudSyncStatus('error');
+        setCloudSyncError('Não foi possível acompanhar os dados da nuvem.');
       }));
 
       // Sync statuses with Firestore
@@ -1294,6 +1317,36 @@ export function useStorage() {
     }
   }, [user, isGuest, fbDelete]);
 
+  // Confirma os dados diretamente no servidor, sem usar cache e sem
+  // sobrescrever/mesclar informações de nenhum dispositivo.
+  const verifyCloudSync = useCallback(async () => {
+    if (!user || isGuest || isDemoActive) return;
+    setCloudChecking(true);
+    try {
+      const snap = await getDocsFromServer(collection(db, 'users', user.uid, 'platforms'));
+      const remote = snap.docs.map(d => ({ ...(d.data() as Platform), id: d.id }));
+      const cloudProfiles = remote.reduce((sum, p) => sum + (p.profiles || []).length, 0);
+      const local = platformsRef.current;
+      setCloudPlatformCount(remote.length);
+      setCloudProfileCount(cloudProfiles);
+      setCloudLastConfirmed(new Date().toISOString());
+      setCloudSyncStatus('online');
+      setCloudSyncError(null);
+      const localProfileCount = local.reduce((sum, p) => sum + (p.profiles || []).length, 0);
+      if (local.length !== remote.length || localProfileCount !== cloudProfiles) {
+        addToast('Contagem local diferente da nuvem. Os dados do servidor foram consultados sem sobrescrever nada.', 'warning', 6500);
+      } else {
+        addToast('Consulta ao servidor concluída. Confira as contagens nos dois dispositivos.', 'success', 3500);
+      }
+    } catch (error) {
+      console.error('Falha ao consultar contagem remota:', error);
+      setCloudSyncStatus('error');
+      setCloudSyncError('Não foi possível consultar o servidor. Verifique internet e conta conectada.');
+    } finally {
+      setCloudChecking(false);
+    }
+  }, [user?.uid, isGuest, isDemoActive, addToast]);
+
   return useMemo(() => ({
     tags, addTag, updateTag, deleteTag,
     categories, addCategory, updateCategory, deleteCategory, saveCategories,
@@ -1305,6 +1358,8 @@ export function useStorage() {
     importData,
     clearAllData,
     isDemoActive, setDemoActive,
+    cloudSyncStatus, cloudPendingWrites, cloudLastConfirmed, cloudProfileCount,
+    cloudPlatformCount, cloudSyncError, cloudChecking, verifyCloudSync,
   }), [
     tags, addTag, updateTag, deleteTag,
     categories, addCategory, updateCategory, deleteCategory, saveCategories,
@@ -1315,6 +1370,8 @@ export function useStorage() {
     profilePresets, addProfilePreset, updateProfilePreset, deleteProfilePreset, reorderProfilePresets, saveProfilePresets,
     importData,
     clearAllData,
-    isDemoActive, setDemoActive
+    isDemoActive, setDemoActive,
+    cloudSyncStatus, cloudPendingWrites, cloudLastConfirmed, cloudProfileCount,
+    cloudPlatformCount, cloudSyncError, cloudChecking, verifyCloudSync
   ]);
 }
