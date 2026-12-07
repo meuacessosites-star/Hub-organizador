@@ -960,19 +960,15 @@ export function useStorage() {
   const addProfile = useCallback((platformId: string, profile: Omit<Profile, 'id'>) => {
     const randomSuffix = Math.random().toString(36).substring(2, 9);
     const newProfile: Profile = { ...profile, id: `prof-${Date.now()}-${randomSuffix}` };
-    
-    setPlatforms((prev) => {
-      const plat = prev.find(p => p.id === platformId);
-      if (!plat) return prev;
+    const plat = platformsRef.current.find(p => p.id === platformId);
+    if (!plat) return newProfile;
 
-      const newPlat = { ...plat, profiles: [...(plat.profiles || []), newProfile] };
-      const next = prev.map((p) => (p.id === platformId ? newPlat : p));
-      platformsRef.current = next;
-      void fbMutatePlatform(platformId, { type: 'profile.add', profile: newProfile }, newPlat);
-      return next;
-    });
+    const newPlat = { ...plat, profiles: [...(plat.profiles || []), newProfile] };
+    const next = platformsRef.current.map(p => p.id === platformId ? newPlat : p);
+    platformsRef.current = next;
+    setPlatforms(next);
+    void fbMutatePlatform(platformId, { type: 'profile.add', profile: newProfile }, newPlat);
 
-    // Automatically sync profile name to profilePresets if not already present
     if (profile.name && !profilePresetsRef.current.some(p => p.name.trim().toLowerCase() === profile.name.trim().toLowerCase())) {
       const newPreset: ProfilePreset = {
         id: `preset-${Date.now()}-${randomSuffix}`,
@@ -982,30 +978,23 @@ export function useStorage() {
       const updatedPresets = [...profilePresetsRef.current, newPreset];
       setProfilePresets(updatedPresets);
       profilePresetsRef.current = updatedPresets;
-      fbSet('profilePresets', newPreset.id, newPreset);
+      void fbSet('profilePresets', newPreset.id, newPreset);
     }
-    
     return newProfile;
   }, [fbMutatePlatform, fbSet]);
 
   const updateProfile = useCallback((platformId: string, profileId: string, updated: Partial<Profile>) => {
-    setPlatforms((prev) => {
-      const plat = prev.find(p => p.id === platformId);
-      if (!plat) return prev;
-
-      const newProfiles = (plat.profiles || []).map((prof) => 
-        prof.id === profileId ? { ...prof, ...updated } : prof
-      );
-      const newPlat = { ...plat, profiles: newProfiles };
-      const next = prev.map((p) => (p.id === platformId ? newPlat : p));
-      platformsRef.current = next;
-      const oldProfile = (plat.profiles || []).find(p => p.id === profileId);
-      if (oldProfile) {
-        const changes = changedFields(oldProfile, updated);
-        if (Object.keys(changes).length) void fbMutatePlatform(platformId, { type: 'profile.update', id: profileId, changes }, newPlat);
-      }
-      return next;
-    });
+    const plat = platformsRef.current.find(p => p.id === platformId);
+    const oldProfile = (plat?.profiles || []).find(p => p.id === profileId);
+    if (!plat || !oldProfile) return;
+    const changes = changedFields(oldProfile, updated);
+    if (!Object.keys(changes).length) return;
+    const newProfiles = plat.profiles.map(p => p.id === profileId ? { ...p, ...changes } : p);
+    const newPlat = { ...plat, profiles: newProfiles };
+    const next = platformsRef.current.map(p => p.id === platformId ? newPlat : p);
+    platformsRef.current = next;
+    setPlatforms(next);
+    void fbMutatePlatform(platformId, { type: 'profile.update', id: profileId, changes }, newPlat);
 
     if (updated.name && !profilePresetsRef.current.some(p => p.name.trim().toLowerCase() === updated.name!.trim().toLowerCase())) {
       const newPreset: ProfilePreset = {
@@ -1016,43 +1005,39 @@ export function useStorage() {
       const updatedPresets = [...profilePresetsRef.current, newPreset];
       setProfilePresets(updatedPresets);
       profilePresetsRef.current = updatedPresets;
-      fbSet('profilePresets', newPreset.id, newPreset);
+      void fbSet('profilePresets', newPreset.id, newPreset);
     }
   }, [fbSet, fbMutatePlatform]);
 
   const deleteProfile = useCallback((platformId: string, profileId: string) => {
-    let deletedProfName = '';
-    setPlatforms((prev) => {
-      const plat = prev.find(p => p.id === platformId);
-      if (!plat) return prev;
+    const plat = platformsRef.current.find(p => p.id === platformId);
+    if (!plat) return;
+    const deleted = (plat.profiles || []).find(p => p.id === profileId);
+    const newPlat = {
+      ...plat,
+      profiles: (plat.profiles || []).filter(p => p.id !== profileId),
+      purchases: (plat.purchases || []).filter(p => p.profileId !== profileId)
+    };
+    const next = platformsRef.current.map(p => p.id === platformId ? newPlat : p);
+    platformsRef.current = next;
+    setPlatforms(next);
+    void fbMutatePlatform(platformId, { type: 'profile.delete', id: profileId }, newPlat);
 
-      const targetProf = (plat.profiles || []).find(p => p.id === profileId);
-      if (targetProf) deletedProfName = targetProf.name;
-
-      const newProfiles = (plat.profiles || []).filter((prof) => prof.id !== profileId);
-      const newPurchases = (plat.purchases || []).filter((pur) => pur.profileId !== profileId);
-      const newPlat = { ...plat, profiles: newProfiles, purchases: newPurchases };
-
-      const next = prev.map((p) => (p.id === platformId ? newPlat : p));
-      platformsRef.current = next;
-      void fbMutatePlatform(platformId, { type: 'profile.delete', id: profileId }, newPlat);
-
-      if (deletedProfName) {
-        const stillInPlatforms = next.some(p => (p.profiles || []).some(pr => pr.name.trim().toLowerCase() === deletedProfName.trim().toLowerCase()));
-        if (!stillInPlatforms) {
-          const nextPresets = profilePresetsRef.current.filter(p => p.name.trim().toLowerCase() !== deletedProfName.trim().toLowerCase() && p.id !== profileId && p.id !== `preset-plat-${profileId}`);
-          setProfilePresets(nextPresets);
-          profilePresetsRef.current = nextPresets;
-          fbDelete('profilePresets', profileId);
-          fbDelete('profilePresets', `preset-plat-${profileId}`);
-        }
+    if (deleted?.name) {
+      const name = deleted.name.trim().toLowerCase();
+      const stillPresent = next.some(p => (p.profiles || []).some(pr => pr.name.trim().toLowerCase() === name));
+      if (!stillPresent) {
+        const nextPresets = profilePresetsRef.current.filter(p => p.name.trim().toLowerCase() !== name && p.id !== profileId && p.id !== `preset-plat-${profileId}`);
+        setProfilePresets(nextPresets);
+        profilePresetsRef.current = nextPresets;
+        void fbDelete('profilePresets', profileId);
+        void fbDelete('profilePresets', `preset-plat-${profileId}`);
       }
-
-      return next;
-    });
+    }
   }, [fbMutatePlatform, fbDelete]);
 
   // Purchase CRUD
+
   const validatePurchaseData = useCallback((productName: string, originalPrice: number, finalPrice: number) => {
     const trimmedName = (productName || '').trim();
     if (!trimmedName) {
@@ -1071,66 +1056,54 @@ export function useStorage() {
 
   const addPurchase = useCallback((platformId: string, purchase: Omit<Purchase, 'id'> & { date?: string }) => {
     validatePurchaseData(purchase.productName, purchase.originalPrice, purchase.finalPrice);
-
-    const randomSuffix = Math.random().toString(36).substring(2, 9);
-    const newPurchase: Purchase = { ...purchase, id: `pur-${Date.now()}-${randomSuffix}`, date: purchase.date || new Date().toISOString() };
-    
-    setPlatforms((prev) => {
-      const plat = prev.find(p => p.id === platformId);
-      if (!plat) return prev;
-
-      const newPlat = { ...plat, purchases: [...(plat.purchases || []), newPurchase] };
-      const next = prev.map((p) => (p.id === platformId ? newPlat : p));
-      platformsRef.current = next;
-      void fbMutatePlatform(platformId, { type: 'purchase.add', purchase: newPurchase }, newPlat);
-      return next;
-    });
-
+    const newPurchase: Purchase = {
+      ...purchase, id: `pur-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
+      date: purchase.date || new Date().toISOString()
+    };
+    const plat = platformsRef.current.find(p => p.id === platformId);
+    if (!plat) return newPurchase;
+    const newPlat = { ...plat, purchases: [...(plat.purchases || []), newPurchase] };
+    const next = platformsRef.current.map(p => p.id === platformId ? newPlat : p);
+    platformsRef.current = next;
+    setPlatforms(next);
+    void fbMutatePlatform(platformId, { type: 'purchase.add', purchase: newPurchase }, newPlat);
     return newPurchase;
   }, [fbMutatePlatform, validatePurchaseData]);
 
   const updatePurchase = useCallback((platformId: string, purchaseId: string, updated: Partial<Purchase>) => {
-    setPlatforms((prev) => {
-      const plat = prev.find(p => p.id === platformId);
-      if (!plat) return prev;
+    const plat = platformsRef.current.find(p => p.id === platformId);
+    const currentPurchase = (plat?.purchases || []).find(p => p.id === purchaseId);
+    if (!plat || !currentPurchase) return;
 
-      const existingPur = (plat.purchases || []).find(p => p.id === purchaseId);
-      if (existingPur) {
-        const mergedName = updated.productName !== undefined ? updated.productName : existingPur.productName;
-        const mergedOriginal = updated.originalPrice !== undefined ? updated.originalPrice : existingPur.originalPrice;
-        const mergedFinal = updated.finalPrice !== undefined ? updated.finalPrice : existingPur.finalPrice;
-        validatePurchaseData(mergedName, mergedOriginal, mergedFinal);
-      }
-      
-      const newPurchases = (plat.purchases || []).map((pur) => pur.id === purchaseId ? { ...pur, ...updated } : pur);
-      const newPlat = { ...plat, purchases: newPurchases };
+    const mergedName = updated.productName !== undefined ? updated.productName : currentPurchase.productName;
+    const mergedOriginal = updated.originalPrice !== undefined ? updated.originalPrice : currentPurchase.originalPrice;
+    const mergedFinal = updated.finalPrice !== undefined ? updated.finalPrice : currentPurchase.finalPrice;
+    validatePurchaseData(mergedName, mergedOriginal, mergedFinal);
 
-      const next = prev.map((p) => (p.id === platformId ? newPlat : p));
-      platformsRef.current = next;
-      if (existingPur) {
-        const changes = changedFields(existingPur, updated);
-        if (Object.keys(changes).length) void fbMutatePlatform(platformId, { type: 'purchase.update', id: purchaseId, changes }, newPlat);
-      }
-      return next;
-    });
+    const changes = changedFields(currentPurchase, updated);
+    if (!Object.keys(changes).length) return;
+    const newPlat = {
+      ...plat,
+      purchases: plat.purchases.map(p => p.id === purchaseId ? { ...p, ...changes } : p)
+    };
+    const next = platformsRef.current.map(p => p.id === platformId ? newPlat : p);
+    platformsRef.current = next;
+    setPlatforms(next);
+    void fbMutatePlatform(platformId, { type: 'purchase.update', id: purchaseId, changes }, newPlat);
   }, [fbMutatePlatform, validatePurchaseData]);
 
   const deletePurchase = useCallback((platformId: string, purchaseId: string) => {
-    setPlatforms((prev) => {
-      const plat = prev.find(p => p.id === platformId);
-      if (!plat) return prev;
-
-      const newPurchases = (plat.purchases || []).filter((pur) => pur.id !== purchaseId);
-      const newPlat = { ...plat, purchases: newPurchases };
-
-      const next = prev.map((p) => (p.id === platformId ? newPlat : p));
-      platformsRef.current = next;
-      void fbMutatePlatform(platformId, { type: 'purchase.delete', id: purchaseId }, newPlat);
-      return next;
-    });
+    const plat = platformsRef.current.find(p => p.id === platformId);
+    if (!plat) return;
+    const newPlat = { ...plat, purchases: (plat.purchases || []).filter(p => p.id !== purchaseId) };
+    const next = platformsRef.current.map(p => p.id === platformId ? newPlat : p);
+    platformsRef.current = next;
+    setPlatforms(next);
+    void fbMutatePlatform(platformId, { type: 'purchase.delete', id: purchaseId }, newPlat);
   }, [fbMutatePlatform]);
 
   // Status CRUD
+
   const addStatus = useCallback((status: Omit<Status, 'id' | 'isCustom'>) => {
     const randomSuffix = Math.random().toString(36).substring(2, 9);
     const newStatus: Status = { ...status, id: `status-${Date.now()}-${randomSuffix}`, isCustom: true };
