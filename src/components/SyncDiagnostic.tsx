@@ -31,6 +31,7 @@ interface SyncDiagnosticProps {
 /** Read-only status. Never automatically imports or overwrites data. */
 export function SyncDiagnostic(props: SyncDiagnosticProps) {
   const [expanded, setExpanded] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [repairPlatformId, setRepairPlatformId] = useState<string | null>(null);
   const [recoveryDownloaded, setRecoveryDownloaded] = useState(false);
   const [backupAcknowledged, setBackupAcknowledged] = useState(false);
@@ -208,26 +209,84 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
   const Icon = props.isGuest || props.status === 'error' || props.status === 'cache'
     ? CloudOff : props.status === 'online' && !isPending ? CheckCircle2 : Cloud;
 
+  // Keep the everyday view simple; tools for recovery are available only
+  // when the user intentionally opens the advanced section.
+  const isSynced = !props.isGuest && props.status === 'online' && !isPending &&
+    !!props.lastConfirmed && !mismatch;
+  const hasIssue = !props.isGuest && (
+    props.status === 'error' || props.status === 'cache' ||
+    isPending || mismatch || !!props.error
+  );
+  const simpleLabel = props.isGuest
+    ? 'Dados neste aparelho'
+    : isSynced
+      ? 'Sincronizado'
+      : hasIssue
+        ? 'Sincronização pendente'
+        : 'Conectando à nuvem';
+  const SimpleIcon = isSynced ? CheckCircle2 : hasIssue ? CloudOff : Cloud;
+
   return (
     <section className="max-w-full min-w-0 -mt-8 rounded-xl border border-neutral-200/70 dark:border-white/10 bg-white/70 dark:bg-white/[0.025] px-3 py-2.5 text-xs">
-      <div className="flex items-center justify-between gap-3 min-w-0">
-        <div className="min-w-0 flex items-center gap-2">
-          <Icon className={`w-4 h-4 shrink-0 ${props.status === 'online' && !props.pending ? 'text-emerald-500' : 'text-amber-500'}`}/>
-          <div className="min-w-0">
-            <span className="block font-semibold text-neutral-700 dark:text-neutral-200">{label}</span>
-            {(mismatch || recoveryExists) && <span className="block text-[10px] text-amber-600 dark:text-amber-400">
-              {mismatch ? 'Contagem diferente da nuvem' : 'Cópia local preservada'}
-            </span>}
-          </div>
+      <div className="flex min-w-0 items-center justify-between gap-3">
+        <div className="flex items-center gap-2 min-w-0">
+          <SimpleIcon className={`h-4 w-4 shrink-0 ${isSynced ? 'text-emerald-500' : hasIssue ? 'text-amber-500' : 'text-neutral-400'}`} />
+          <span className="font-semibold text-neutral-700 dark:text-neutral-200">{simpleLabel}</span>
         </div>
-        <button type="button" onClick={() => setExpanded(x => !x)} aria-expanded={expanded}
-          className="shrink-0 flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
-          Sincronização {expanded ? <ChevronUp className="w-3.5 h-3.5"/> : <ChevronDown className="w-3.5 h-3.5"/>}
+        <button type="button" aria-expanded={expanded}
+          className="flex shrink-0 items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400"
+          onClick={() => setExpanded(value => !value)}>
+          {expanded ? 'Fechar' : 'Detalhes'}
+          {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
         </button>
       </div>
-
       {expanded && (
-        <div className="mt-3 border-t border-neutral-200 dark:border-white/10 pt-3 space-y-2">
+        <div className="mt-3 space-y-3 border-t border-neutral-200 pt-3 dark:border-white/10">
+          <p className="text-[11px] leading-relaxed text-neutral-600 dark:text-neutral-400">
+            {isSynced
+              ? 'Seus dados estão conectados à nuvem e devem aparecer nos aparelhos que usam esta conta.'
+              : props.isGuest
+                ? 'Entre em sua conta para sincronizar entre dispositivos.'
+                : hasIssue
+                  ? 'Algumas alterações ainda precisam de confirmação. Seus dados locais não foram apagados.'
+                  : 'Conferindo a conexão com a nuvem…'}
+          </p>
+          {!props.isGuest && (
+            <div className="flex flex-wrap gap-2">
+              {hasIssue && (
+                <button type="button" onClick={props.onRetry} disabled={props.retrying}
+                  className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-[11px] font-semibold text-white disabled:opacity-50">
+                  <RefreshCw className={`h-3.5 w-3.5 ${props.retrying ? 'animate-spin' : ''}`} />
+                  {props.retrying ? 'Sincronizando…' : 'Tentar sincronizar'}
+                </button>
+              )}
+              <button type="button" onClick={checkFreshServerData} disabled={independentChecking}
+                className="inline-flex items-center gap-2 rounded-lg border border-indigo-500/30 px-3 py-2 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 disabled:opacity-50">
+                <RefreshCw className={`h-3.5 w-3.5 ${independentChecking ? 'animate-spin' : ''}`} />
+                {independentChecking ? 'Verificando…' : 'Verificar dados'}
+              </button>
+            </div>
+          )}
+          {independentReport && (
+            <p role="status" aria-live="polite"
+              className="rounded-lg border border-indigo-500/20 p-2 text-[11px] leading-relaxed text-neutral-700 dark:text-neutral-200">
+              {independentReport}
+            </p>
+          )}
+          {props.retryMessage && hasIssue && (
+            <p role="status" aria-live="polite"
+              className="rounded-lg border border-amber-500/20 p-2 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
+              {props.retryMessage}
+            </p>
+          )}
+          <button type="button" aria-expanded={showAdvanced}
+            className="text-[11px] font-medium text-neutral-500 underline decoration-dotted underline-offset-4"
+            onClick={() => setShowAdvanced(value => !value)}>
+            {showAdvanced ? 'Ocultar opções avançadas' : 'Opções avançadas'}
+          </button>
+          {showAdvanced && (
+            <div className="space-y-2 border-t border-neutral-200/70 pt-3 dark:border-white/10">
+              
           <p className="text-[11px] text-neutral-500 dark:text-neutral-400">Confira este painel no computador e no celular para comparar a mesma conta e os dados da nuvem.</p>
           <div className="grid sm:grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
             <div className="min-w-0"><span className="text-neutral-500">Conta conectada: </span><strong className="break-all font-semibold">{props.isGuest ? 'Visitante' : (props.accountEmail || 'Sem e-mail')}</strong></div>
@@ -366,6 +425,8 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
             </button>
           </div>
           <p className="text-[10px] text-neutral-500">Consultar a nuvem é somente leitura. Tentar sincronizar solicita a confirmação do Firebase e reenvia alterações guardadas pelo aplicativo, sem limpar o cache.</p>
+            </div>
+          )}
         </div>
       )}
     </section>
