@@ -524,6 +524,7 @@ export default function App() {
               queuedChanges={queuedMutationCount}
               firebasePending={firebasePendingWrites}
               pendingPlatformDetails={pendingPlatformDetails}
+              localPlatformData={userPlatforms}
               onRetry={retryCloudSync}
               retrying={cloudRetrying}
               retryMessage={cloudRetryMessage}
