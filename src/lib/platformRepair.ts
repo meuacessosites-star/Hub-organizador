@@ -82,6 +82,52 @@ export async function serverPlatformForBackup(
   };
 }
 
+// Resolves only a known, user-owned image reference. Unlike listing the
+// collection, per-document GET works with restrictive Firestore rules.
+const cloudMediaRequests = new Map<string, Promise<string>>();
+export function resolveCloudMediaReference(uid: string, token: string, reference: string): Promise<string> {
+  const separator = reference.lastIndexOf(':');
+  const assetId = reference.slice('hubimg:'.length, separator);
+  const count = Number(reference.slice(separator + 1));
+  if (!reference.startsWith('hubimg:') || !/^img-[a-z0-9-]+$/.test(assetId)
+      || !Number.isInteger(count) || count < 1 || count > 250) {
+    return Promise.reject(new Error('Referência de imagem inválida.'));
+  }
+  const key = uid + ':' + reference;
+  const existing = cloudMediaRequests.get(key);
+  if (existing) return existing;
+  const request = (async () => {
+    const chunks: string[] = [];
+    // Batches avoid flooding the network of mobile devices.
+    for (let offset = 0; offset < count; offset += 4) {
+      const batch = Array.from({ length: Math.min(4, count - offset) }, (_, index) => offset + index);
+      const responses = await Promise.all(batch.map(async index => {
+        const part = await requestRest<RestDocument>(token, pathFor(uid, assetId + '-' + index));
+        const fields = part.fields || {};
+        if (fields.mediaKind?.stringValue !== 'hub-platform-media-part-v1' ||
+            fields.assetId?.stringValue !== assetId ||
+            Number(fields.partIndex?.integerValue) !== index ||
+            Number(fields.partCount?.integerValue) !== count) {
+          throw new Error('As partes da imagem não correspondem à referência.');
+        }
+        return fields.payload?.stringValue || '';
+      }));
+      chunks.push(...responses);
+    }
+    const image = chunks.join('');
+    if (!image.startsWith('data:image/')) {
+      throw new Error('As partes da imagem estão ausentes ou incompletas na nuvem.');
+    }
+    return image;
+  })();
+  cloudMediaRequests.set(key, request);
+  request.catch(() => {
+    // Failed requests must be retryable after the connection returns.
+    if (cloudMediaRequests.get(key) === request) cloudMediaRequests.delete(key);
+  });
+  return request;
+}
+
 /** Sensitive: contains passwords, private notes and pictures; keep offline. */
 export function makeRecoveryBackup(local: Platform, remote: Platform | null): Blob {
   return new Blob([JSON.stringify({
