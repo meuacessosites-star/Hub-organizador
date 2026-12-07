@@ -7,8 +7,8 @@ import { collection, doc, onSnapshot, setDoc, deleteDoc, getDocsFromServer, runT
 import { safeParse, safeSetItem, safeGetItem, safeRemoveItem, orderPurchaseStatuses, syncBundledPurchaseDelivery } from '../lib/utils';
 import { handleFirestoreError, OperationType } from '../utils/firebaseErrors';
 import { applyPlatformMutation, changedFields, type PlatformMutation } from '../lib/platformMutations';
-import { collectPlatformMedia, hydratePlatformMedia, replaceKnownMedia, isMediaDocument, estimateFirestoreBytes } from '../lib/platformMedia';
-import { externalizePlatformImages } from '../lib/platformRepair';
+import { collectPlatformMedia, hydratePlatformMedia, replaceKnownMedia, isMediaDocument, estimateFirestoreBytes, mapMediaStrings } from '../lib/platformMedia';
+import { externalizePlatformImages, resolveCloudMediaReference } from '../lib/platformRepair';
 
 const DEFAULT_TAGS: Tag[] = [
   { id: 'tag-1', name: 'Importante', emoji: '⭐', color: '#f59e0b' },
@@ -261,6 +261,9 @@ export function useStorage() {
   const platformsRef = useRef<Platform[]>([]);
   const pendingPlatformCreatesRef = useRef(new Map<string, Promise<void>>());
   const hydratedMediaRef = useRef(new Map<string, string>());
+  const resolvedCloudMediaRef = useRef(new Map<string, string>());
+  const fetchingCloudMediaRef = useRef(new Set<string>());
+  const mediaFetchFailuresRef = useRef(new Map<string, number>());
   // Changes made offline are retained as small operations rather than
   // overwriting an entire platform when the connection comes back.
   const mutationFlushRunningRef = useRef(false);
@@ -311,6 +314,9 @@ export function useStorage() {
       setFirebasePendingWrites(false);
       setPendingPlatformDetails([]);
       hydratedMediaRef.current = new Map();
+      resolvedCloudMediaRef.current = new Map();
+      fetchingCloudMediaRef.current = new Set();
+      mediaFetchFailuresRef.current = new Map();
       firebasePendingRef.current = false;
       setCloudPendingWrites(false);
       setCloudLastConfirmed(null);
@@ -580,9 +586,13 @@ export function useStorage() {
         const { media, platforms: platformEntries } = collectPlatformMedia(
           snap.docs.map(d => ({ id: d.id, data: d.data() as Record<string, unknown> }))
         );
+        // Merge media already resolved on this device with the latest
+        // snapshot. The platform document can arrive before its image parts.
+        for (const [ref, data] of media) resolvedCloudMediaRef.current.set(ref, data);
+        const availableMedia = new Map(resolvedCloudMediaRef.current);
         const serverPlats = platformEntries.map(entry => hydratePlatformMedia(
           { ...(entry.data as unknown as Platform), id: entry.id, ownerId: user.uid },
-          media,
+          availableMedia,
           hydratedMediaRef.current
         ));
         // Keep unconfirmed local edits visible when a server snapshot arrives.
@@ -624,6 +634,52 @@ export function useStorage() {
         setPlatforms(cloudPlats);
         platformsRef.current = cloudPlats;
         safeSetItem(`hub_user_${user.uid}_platforms`, JSON.stringify(cloudPlats));
+
+        // A snapshot may contain a platform before all of its separate
+        // image-part documents are available. Fetch missing references by
+        // their known IDs, then update only those image fields. This never
+        // writes anything back to the server or overwrites purchases.
+        const unresolvedRefs = new Set<string>();
+        for (const platform of cloudPlats) {
+          mapMediaStrings(platform, value => {
+            if (value.startsWith('hubimg:') && !resolvedCloudMediaRef.current.has(value)) {
+              unresolvedRefs.add(value);
+            }
+            return value;
+          });
+        }
+        for (const mediaRef of unresolvedRefs) {
+          if (fetchingCloudMediaRef.current.has(mediaRef)) continue;
+          const lastFailure = mediaFetchFailuresRef.current.get(mediaRef) || 0;
+          if (Date.now() - lastFailure < 30000) continue;
+          fetchingCloudMediaRef.current.add(mediaRef);
+          const uid = user.uid;
+          void (async () => {
+            try {
+              const currentUser = auth.currentUser;
+              if (!currentUser || currentUser.uid !== uid) return;
+              const image = await resolveCloudMediaReference(uid, await currentUser.getIdToken(), mediaRef);
+              if (!auth.currentUser || auth.currentUser.uid !== uid) return;
+              resolvedCloudMediaRef.current.set(mediaRef, image);
+              hydratedMediaRef.current.set(image, mediaRef);
+              setPlatforms(previous => {
+                const next = previous.map(platform => hydratePlatformMedia(
+                  platform, new Map([[mediaRef, image]]), hydratedMediaRef.current
+                ));
+                platformsRef.current = next;
+                safeSetItem(`hub_user_${uid}_platforms`, JSON.stringify(next));
+                return next;
+              });
+            } catch (error) {
+              mediaFetchFailuresRef.current.set(mediaRef, Date.now());
+              // Do not mark a missing photo as synchronized or discard it.
+              console.warn('[Media Sync] Falha ao recuperar uma foto na nuvem:', (error as Error).message);
+              setCloudSyncError('Algumas imagens ainda não foram carregadas neste dispositivo.');
+            } finally {
+              fetchingCloudMediaRef.current.delete(mediaRef);
+            }
+          })();
+        }
       }, (err) => {
         handleFirestoreError(err, OperationType.GET, `users/${user.uid}/platforms`);
         setCloudSyncStatus('error');
