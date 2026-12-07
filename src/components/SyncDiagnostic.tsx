@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { auth } from '../firebase';
 import type { Platform } from '../types';
-import { makeRecoveryBackup, serverPlatformForBackup, repairOversizedPlatform } from '../lib/platformRepair';
+import { makeRecoveryBackup, serverPlatformForBackup, repairOversizedPlatform, inspectCloudRecords } from '../lib/platformRepair';
 import { CheckCircle2, Cloud, CloudOff, RefreshCw, ChevronDown, ChevronUp, AlertTriangle } from 'lucide-react';
 
 interface SyncDiagnosticProps {
@@ -35,6 +35,28 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
   const [backupAcknowledged, setBackupAcknowledged] = useState(false);
   const [repairInProgress, setRepairInProgress] = useState(false);
   const [repairMessage, setRepairMessage] = useState<string | null>(null);
+  const [independentChecking, setIndependentChecking] = useState(false);
+  const [independentReport, setIndependentReport] = useState<string | null>(null);
+  const checkFreshServerData = async () => {
+    const currentUser = auth.currentUser;
+    if (!currentUser || props.isGuest || currentUser.uid !== props.uid || independentChecking) return;
+    setIndependentChecking(true);
+    setIndependentReport('Consultando os registros publicados diretamente no servidor…');
+    try {
+      const result = await inspectCloudRecords(props.uid, await currentUser.getIdToken());
+      setIndependentReport(
+        'Nuvem confirmada agora: ' + result.platforms + ' plataformas, ' +
+        result.profiles + ' contas, ' + result.purchases + ' compras e ' +
+        result.mediaParts + ' partes de fotos. Esta leitura é independente de gravações presas no navegador. ' +
+        'Não elimina nem descarta operações locais pendentes.'
+      );
+    } catch (error) {
+      setIndependentReport('Não foi possível consultar os registros da nuvem: ' +
+        (error as Error).message + '. Os dados locais não foram modificados.');
+    } finally {
+      setIndependentChecking(false);
+    }
+  };
   const oversized = props.pendingPlatformDetails.find(p => p.id === repairPlatformId);
   const currentPlatform = props.localPlatformData.find(p => p.id === repairPlatformId);
 
@@ -192,6 +214,9 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
             </div>
           )}
           {props.retryMessage && <p role="status" aria-live="polite" className="rounded-lg bg-indigo-500/5 border border-indigo-500/20 p-2 text-[11px] leading-relaxed text-indigo-600 dark:text-indigo-300">{props.retryMessage}</p>}
+          {independentReport && (
+            <p role="status" aria-live="polite" className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-2 text-[11px] leading-relaxed text-neutral-700 dark:text-neutral-200">{independentReport}</p>
+          )}
           {props.error && !props.retryMessage && <p className="text-rose-600 dark:text-rose-400">{props.error}</p>}
           {recoveryExists && (
             <p className="flex gap-1.5 text-amber-600 dark:text-amber-400">
@@ -207,6 +232,11 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
                 {props.retrying ? 'Verificando gravações…' : 'Tentar sincronizar'}
               </button>
             )}
+            <button type="button" onClick={checkFreshServerData} disabled={props.isGuest || independentChecking}
+              className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 font-semibold px-3 py-2 disabled:opacity-50">
+              <RefreshCw className={`w-3.5 h-3.5 ${independentChecking ? 'animate-spin' : ''}`}/>
+              {independentChecking ? 'Consultando dados salvos…' : 'Verificar registros salvos no servidor'}
+            </button>
             <button type="button" onClick={props.onVerify} disabled={props.isGuest || props.checking}
               className="inline-flex items-center gap-2 rounded-lg border border-indigo-500/30 text-indigo-600 dark:text-indigo-400 font-semibold px-3 py-2 disabled:opacity-50">
               <RefreshCw className={`w-3.5 h-3.5 ${props.checking ? 'animate-spin' : ''}`}/>
