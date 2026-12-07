@@ -13,10 +13,14 @@ import {
   sendPasswordResetEmail,
   fetchSignInMethodsForEmail,
   EmailAuthProvider,
-  linkWithCredential
+  linkWithCredential,
+  linkWithPopup,
+  linkWithRedirect,
+  reload
 } from 'firebase/auth';
 import { doc, onSnapshot, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../firebase';
+import { authPersistenceReady } from '../lib/firebase';
 
 import { handleFirestoreError, OperationType } from '../utils/firebaseErrors';
 
@@ -45,6 +49,7 @@ interface AuthContextType {
   signUpWithEmail: (email: string, password: string, displayName: string) => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
   linkPasswordToAccount: (password: string) => Promise<void>;
+  linkGoogleToAccount: () => Promise<void>;
   clearLinkSuccessMessage: () => void;
   signOut: () => Promise<void>;
 }
@@ -63,6 +68,7 @@ const AuthContext = createContext<AuthContextType>({
   signUpWithEmail: async () => {},
   resetPassword: async () => {},
   linkPasswordToAccount: async () => {},
+  linkGoogleToAccount: async () => {},
   clearLinkSuccessMessage: () => {},
   signOut: async () => {},
 });
@@ -246,7 +252,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     try {
-      // Try popup first (faster and better user experience for web)
+      // Await persistent local session setup before authenticating.
+      await authPersistenceReady;
       const result = await signInWithPopup(auth, provider);
       if (result && result.user) {
         setAuthError(null);
@@ -290,6 +297,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signInWithEmail = async (email: string, password: string) => {
     setAuthError(null);
     try {
+      await authPersistenceReady;
       await signInWithEmailAndPassword(auth, email, password);
     } catch (err: any) {
       const code = err?.code || '';
@@ -314,6 +322,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signUpWithEmail = async (email: string, password: string, displayName: string) => {
     setAuthError(null);
     try {
+      await authPersistenceReady;
       const userCredential = await createUserWithEmailAndPassword(auth, email, password);
       if (userCredential.user) {
         await updateProfile(userCredential.user, { displayName });
@@ -347,6 +356,42 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await linkWithCredential(auth.currentUser, cred);
       setLinkSuccessMessage('Sua senha foi vinculada à sua conta com sucesso! Agora você pode entrar com Google ou com e-mail e senha.');
     } catch (err: any) {
+      throw err;
+    }
+  };
+
+  // Link Google to the currently signed-in Firebase user without switching
+  // accounts or migrating any Firestore documents. The UID must remain equal.
+  const linkGoogleToAccount = async () => {
+    const current = auth.currentUser;
+    if (!current || !current.email) throw new Error('Entre na conta antes de vincular o Google.');
+    if (current.providerData.some(p => p.providerId === 'google.com')) return;
+    const currentUid = current.uid;
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    try {
+      await authPersistenceReady;
+      const result = await linkWithPopup(current, provider);
+      if (result.user.uid !== currentUid) {
+        throw new Error('A vinculação não manteve a mesma conta. Nenhum dado foi mesclado.');
+      }
+      await reload(result.user);
+      setUser(auth.currentUser);
+    } catch (err: any) {
+      if (err?.code === 'auth/popup-blocked') {
+        // Redirect links the credentials to the existing user, unlike a new
+        // sign-in. Firebase handles return from redirect on app startup.
+        await linkWithRedirect(current, provider);
+        return;
+      }
+      if (err?.code === 'auth/credential-already-in-use' || err?.code === 'auth/email-already-in-use') {
+        throw new Error('Este Google já pertence a outra conta. Para proteger os dados, não vinculamos automaticamente duas contas diferentes.');
+      }
+      if (err?.code === 'auth/provider-already-linked') {
+        await reload(current);
+        setUser(auth.currentUser);
+        return;
+      }
       throw err;
     }
   };
@@ -423,6 +468,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       signUpWithEmail, 
       resetPassword, 
       linkPasswordToAccount,
+      linkGoogleToAccount,
       clearLinkSuccessMessage,
       signOut 
     }}>
