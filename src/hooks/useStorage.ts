@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { db, auth } from '../firebase';
 import { collection, doc, onSnapshot, setDoc, deleteDoc, getDocsFromServer, runTransaction, enableNetwork, waitForPendingWrites } from 'firebase/firestore';
-import { safeParse, safeSetItem, safeGetItem, safeRemoveItem, orderPurchaseStatuses } from '../lib/utils';
+import { safeParse, safeSetItem, safeGetItem, safeRemoveItem, orderPurchaseStatuses, syncBundledPurchaseDelivery } from '../lib/utils';
 import { handleFirestoreError, OperationType } from '../utils/firebaseErrors';
 import { applyPlatformMutation, changedFields, type PlatformMutation } from '../lib/platformMutations';
 import { collectPlatformMedia, hydratePlatformMedia, replaceKnownMedia, isMediaDocument, estimateFirestoreBytes } from '../lib/platformMedia';
@@ -1138,10 +1138,10 @@ export function useStorage() {
 
   const addPurchase = useCallback((platformId: string, purchase: Omit<Purchase, 'id'> & { date?: string }) => {
     validatePurchaseData(purchase.productName, purchase.originalPrice, purchase.finalPrice);
-    const newPurchase: Purchase = {
+    const newPurchase: Purchase = syncBundledPurchaseDelivery({
       ...purchase, id: `pur-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
       date: purchase.date || new Date().toISOString()
-    };
+    });
     const plat = platformsRef.current.find(p => p.id === platformId);
     if (!plat) return newPurchase;
     const newPlat = { ...plat, purchases: [...(plat.purchases || []), newPurchase] };
@@ -1162,11 +1162,18 @@ export function useStorage() {
     const mergedFinal = updated.finalPrice !== undefined ? updated.finalPrice : currentPurchase.finalPrice;
     validatePurchaseData(mergedName, mergedOriginal, mergedFinal);
 
-    const changes = changedFields(currentPurchase, updated);
+    // Keep the parent purchase in sync with all bundle items.
+    // This same centralized path handles the platform card, the purchases
+    // page and edits made in the purchase modal.
+    const normalized = syncBundledPurchaseDelivery(
+      { ...currentPurchase, ...updated },
+      currentPurchase
+    );
+    const changes = changedFields(currentPurchase, normalized);
     if (!Object.keys(changes).length) return;
     const newPlat = {
       ...plat,
-      purchases: plat.purchases.map(p => p.id === purchaseId ? { ...p, ...changes } : p)
+      purchases: plat.purchases.map(p => p.id === purchaseId ? normalized : p)
     };
     const next = platformsRef.current.map(p => p.id === platformId ? newPlat : p);
     platformsRef.current = next;
