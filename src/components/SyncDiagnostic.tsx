@@ -43,12 +43,13 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
     setIndependentChecking(true);
     setIndependentReport('Consultando os registros publicados diretamente no servidor…');
     try {
-      const result = await inspectCloudRecords(props.uid, await currentUser.getIdToken());
+      const result = await inspectCloudRecords(props.uid, await currentUser.getIdToken(), props.localPlatformData.map(platform => platform.id));
       setIndependentReport(
-        'Nuvem confirmada agora: ' + result.platforms + ' plataformas, ' +
-        result.profiles + ' contas, ' + result.purchases + ' compras e ' +
-        result.mediaParts + ' partes de fotos. Esta leitura é independente de gravações presas no navegador. ' +
-        'Não elimina nem descarta operações locais pendentes.'
+        'Documentos confirmados no servidor: ' + result.platforms + ' plataformas, ' +
+        result.profiles + ' contas e ' + result.purchases + ' compras. ' +
+        'As plataformas fazem referência a ' + result.mediaParts + ' partes de fotos (esta consulta não verifica cada parte). ' +
+        (result.missingPlatforms ? result.missingPlatforms + ' plataforma(s) local(is) não foram encontradas no servidor. ' : '') +
+        'A consulta é somente leitura e não confirma gravações pendentes nem altera dados locais.'
       );
     } catch (error) {
       setIndependentReport('Não foi possível consultar os registros da nuvem: ' +
