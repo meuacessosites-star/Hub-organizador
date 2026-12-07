@@ -555,6 +555,7 @@ export function useStorage() {
             const data = document.data() as Platform;
             const approximateBytes = estimateFirestoreBytes(data);
             return {
+              id: document.id,
               name: data.name || 'Plataforma sem nome',
               approximateKiB: Math.round(approximateBytes / 1024),
               unusuallyLarge: approximateBytes >= 800 * 1024
