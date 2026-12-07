@@ -91,7 +91,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   onSignOut,
   onStartTutorial,
 }) => {
-  const { userProfile, isGuest, linkPasswordToAccount, updateUserProfileLocally } = useAuth();
+  const { userProfile, isGuest, linkPasswordToAccount, linkGoogleToAccount, updateUserProfileLocally } = useAuth();
   const { 
     clearAllData, 
     platforms, 
@@ -126,6 +126,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
   const [linkPasswordInput, setLinkPasswordInput] = useState('');
   const [isLinkingPassword, setIsLinkingPassword] = useState(false);
+  const [isLinkingGoogle, setIsLinkingGoogle] = useState(false);
 
   const [newPasswordInput, setNewPasswordInput] = useState('');
   const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
@@ -154,6 +155,18 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       addToast(err.message || 'Erro ao vincular senha.', 'error');
     } finally {
       setIsLinkingPassword(false);
+    }
+  };
+
+  const handleLinkGoogleInModal = async () => {
+    setIsLinkingGoogle(true);
+    try {
+      await linkGoogleToAccount();
+      addToast('Google vinculado à mesma conta! Use qualquer método nos seus dispositivos.', 'success');
+    } catch (err: any) {
+      addToast(err?.message || 'Não foi possível vincular o Google.', 'error');
+    } finally {
+      setIsLinkingGoogle(false);
     }
   };
 
@@ -990,6 +1003,24 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                         )}
                       </div>
                     </div>
+
+                    {!hasGoogleProvider && (
+                      <div className="space-y-2 rounded-lg border border-indigo-500/20 bg-indigo-500/5 p-3">
+                        <p className="text-[11px] text-neutral-700 dark:text-neutral-200 font-semibold">
+                          Vincular o Google a esta conta
+                        </p>
+                        <p className="text-[10px] leading-relaxed text-neutral-600 dark:text-neutral-400">
+                          Permite entrar com Google ou e-mail/senha usando o mesmo cadastro, sem desconectar os outros aparelhos.
+                          Escolha a mesma conta Google deste e-mail. Se ela já pertencer a outro cadastro, a vinculação será bloqueada para proteger seus dados.
+                        </p>
+                        <button type="button" onClick={handleLinkGoogleInModal}
+                          disabled={isLinkingGoogle}
+                          className="min-h-9 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 text-xs font-bold text-white disabled:opacity-50 flex items-center justify-center gap-2">
+                          {isLinkingGoogle && <Loader2 className="w-3.5 h-3.5 animate-spin"/>}
+                          {isLinkingGoogle ? 'Vinculando...' : 'Vincular Google à minha conta'}
+                        </button>
+                      </div>
+                    )}
 
                     {!hasPasswordProvider && (
                       <div className="space-y-3 pt-1">
