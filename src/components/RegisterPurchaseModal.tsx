@@ -96,7 +96,7 @@ interface RegisterPurchaseModalProps {
   purchase: Purchase | null; // If null, mode is "add"
   initialProfileId?: string; // Conta pré-selecionada pelo atalho rápido
   onSave: (purchaseData: Omit<Purchase, 'id'>) => void;
-  onEdit: (purchaseId: string, purchaseData: Partial<Purchase>) => void;
+  onEdit: (purchaseId: string, purchaseData: Partial<Purchase>) => Promise<boolean>;
   onDelete?: (purchaseId: string) => void;
   onAddProfile?: (platformId: string) => void; // New prop to create profile from here
   availableTags: Tag[];
@@ -154,6 +154,8 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
   const [quantity, setQuantity] = useState<number>(1);
   const [isBundle, setIsBundle] = useState(false);
   const [bundleItems, setBundleItems] = useState<BundleItem[]>([]);
+  const [savingPurchase, setSavingPurchase] = useState(false);
+  const savingPurchaseRef = useRef(false);
   // A soma dos itens é o padrão; editar desconto ou preço final permite
   // ajustes manuais, com opção de voltar ao cálculo automático.
   const [bundlePriceMode, setBundlePriceMode] = useState<'items' | 'discount' | 'final'>('items');
@@ -584,7 +586,7 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
         setDiscount(purchase.discount);
         setFinalPrice(purchase.finalPrice);
         setNotes(purchase.notes || '');
-        setProductImages(purchase.productImages || []);
+        setProductImages([...(purchase.productImages || [])]);
 
         setPurchaseDate(purchase.date ? purchase.date.substring(0, 10) : localCalendarDate());
         setPaymentDate(purchase.paymentDate ? purchase.paymentDate.substring(0, 10) : '');
@@ -607,7 +609,11 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
 
         setQuantity(purchase.quantity || 1);
         setIsBundle(purchase.isBundle || false);
-        setBundleItems(purchase.bundleItems || []);
+        // Keep a detached draft. Mutating an item from the original purchase
+        // makes changedFields see the same object on both sides and skip saving.
+        setBundleItems((purchase.bundleItems || []).map(item => ({
+          ...item, images: item.images ? [...item.images] : undefined
+        })));
         // Preserve ajustes manuais previamente salvos ao reabrir a compra.
         // Somente usa a soma automaticamente quando ela corresponde ao
         // preço final armazenado; caso contrário, permite recalcular depois.
@@ -648,7 +654,8 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
         setPurchaseType('single');
       }
     }
-  }, [purchase, isOpen, isEditMode, platform, initialProfileId]);
+  // A cloud snapshot must not reset an open form or replace its draft.
+  }, [purchase?.id, isOpen, isEditMode, platform?.id, !!platform?.profiles.length, initialProfileId]);
 
   // Compras simples seguem o cálculo tradicional; compras em conjunto
   // usam os itens ou o campo manual selecionado, sem sobrescrever edição.
@@ -1137,12 +1144,13 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
         Array.from(files).map((file: File) => resizePurchaseImage(file))
       );
       
-      const newItems = [...bundleItems];
-      const currentImages = newItems[index].images || (newItems[index].image ? [newItems[index].image] : []);
-      const updatedImages = [...currentImages, ...resizedImages];
-      newItems[index].images = updatedImages;
-      newItems[index].image = updatedImages[0] || '';
-      setBundleItems(newItems);
+      const itemId = bundleItems[index]?.id;
+      setBundleItems(previous => previous.map(item => {
+        if (item.id !== itemId) return item;
+        const currentImages = item.images || (item.image ? [item.image] : []);
+        const updatedImages = [...currentImages, ...resizedImages];
+        return { ...item, images: updatedImages, image: updatedImages[0] || '' };
+      }));
       addToast(`${resizedImages.length} imagem(ns) carregada(s) da galeria!`, 'success');
     } catch (error) {
       addToast('Erro ao processar imagem.', 'error');
@@ -1189,7 +1197,8 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
     setNewTagColor(tag.color);
   };
 
-  const handleCreateOrSave = () => {
+  const handleCreateOrSave = async () => {
+    if (savingPurchaseRef.current) return;
     // Validate fields
     const validation: { productName?: string; originalPrice?: string; finalPrice?: string; profile?: string } = {};
 
@@ -1305,8 +1314,22 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
     };
 
     if (isEditMode && purchase) {
-      onEdit(purchase.id, purchaseData);
-      addToast(`Compra "${purchaseTitle}" atualizada com sucesso! 🛒`, 'success');
+      savingPurchaseRef.current = true;
+      setSavingPurchase(true);
+      try {
+        const confirmed = await onEdit(purchase.id, purchaseData);
+        if (!confirmed) {
+          addToast('A nuvem ainda não confirmou a edição. Mantenha esta tela aberta e tente salvar novamente.', 'warning', 7000);
+          return;
+        }
+        addToast(`Compra "${purchaseTitle}" salva! 🛒`, 'success');
+      } catch (error) {
+        addToast(error instanceof Error ? error.message : 'Não foi possível salvar a compra.', 'error', 7000);
+        return;
+      } finally {
+        savingPurchaseRef.current = false;
+        setSavingPurchase(false);
+      }
     } else {
       onSave(purchaseData);
       addToast(`Compra "${purchaseTitle}" adicionada com sucesso! 🛍️`, 'success');
@@ -2530,11 +2553,11 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
               type="button"
               id="submit-purchase-btn"
               data-testid="submit-purchase-btn"
-              disabled={!selectedProfileId || platform.profiles.length === 0}
+              disabled={savingPurchase || !selectedProfileId || platform.profiles.length === 0}
               onClick={handleCreateOrSave}
               className="flex-1 sm:flex-none px-8 h-11 rounded-xl text-[11px] font-black uppercase tracking-widest bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer shadow-md shadow-indigo-600/20 active:scale-95"
             >
-              Registrar compra
+              {savingPurchase ? 'Salvando…' : isEditMode ? 'Salvar alterações' : 'Registrar compra'}
             </button>
           </div>
         </div>

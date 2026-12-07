@@ -422,7 +422,7 @@ export default function App() {
   };
 
   const handleUpdatePurchaseDirect = (platformId: string, purchase: Purchase) => {
-    updatePurchase(platformId, purchase.id, purchase);
+    void updatePurchase(platformId, purchase.id, purchase).catch((error) => addToast(error instanceof Error ? error.message : 'Erro ao salvar compra', 'error'));
   };
 
   const handleGoToPurchase = (purchase: Purchase) => {
@@ -431,10 +431,9 @@ export default function App() {
     // The actual scrolling will be handled inside PurchasesView when it mounts/updates
   };
 
-  const handleEditPurchase = (purchaseId: string, purchaseData: Partial<Purchase>) => {
-    if (purchaseModal.platformId) {
-      updatePurchase(purchaseModal.platformId, purchaseId, purchaseData);
-    }
+  const handleEditPurchase = async (purchaseId: string, purchaseData: Partial<Purchase>) => {
+    if (!purchaseModal.platformId) return false;
+    return updatePurchase(purchaseModal.platformId, purchaseId, purchaseData, true);
   };
 
   const handleDeletePurchase = (purchaseId: string) => {

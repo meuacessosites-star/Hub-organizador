@@ -59,6 +59,7 @@ export interface BundleItem {
   price?: number;
   link?: string;
   image?: string;
+  images?: string[];
   status?: string;
 }
 

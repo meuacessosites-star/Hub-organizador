@@ -970,12 +970,11 @@ export function useStorage() {
     if (isDemoActive || !user || isGuest) return;
     const uid = user.uid;
     recentLocalWritesRef.current.add(`platforms/${platformId}`);
-    getPendingMutations(uid).push({
-      operationId: `mutation-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      platformId, mutation
-    });
+    const operationId = `mutation-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    getPendingMutations(uid).push({ operationId, platformId, mutation });
     persistPendingMutations(uid);
     void flushPendingPlatformMutations();
+    return operationId;
   }, [user?.uid, isGuest, isDemoActive, flushPendingPlatformMutations]);
 
   // Tag CRUD (Optimistic local updates + async Firestore backup)
@@ -1211,10 +1210,10 @@ export function useStorage() {
     return newPurchase;
   }, [fbMutatePlatform, validatePurchaseData]);
 
-  const updatePurchase = useCallback((platformId: string, purchaseId: string, updated: Partial<Purchase>) => {
+  const updatePurchase = useCallback(async (platformId: string, purchaseId: string, updated: Partial<Purchase>, confirmCloud = false): Promise<boolean> => {
     const plat = platformsRef.current.find(p => p.id === platformId);
     const currentPurchase = (plat?.purchases || []).find(p => p.id === purchaseId);
-    if (!plat || !currentPurchase) return;
+    if (!plat || !currentPurchase) return false;
 
     const mergedName = updated.productName !== undefined ? updated.productName : currentPurchase.productName;
     const mergedOriginal = updated.originalPrice !== undefined ? updated.originalPrice : currentPurchase.originalPrice;
@@ -1229,16 +1228,28 @@ export function useStorage() {
       currentPurchase
     );
     const changes = changedFields(currentPurchase, normalized);
-    if (!Object.keys(changes).length) return;
-    const newPlat = {
-      ...plat,
-      purchases: plat.purchases.map(p => p.id === purchaseId ? normalized : p)
-    };
-    const next = platformsRef.current.map(p => p.id === platformId ? newPlat : p);
-    platformsRef.current = next;
-    setPlatforms(next);
-    void fbMutatePlatform(platformId, { type: 'purchase.update', id: purchaseId, changes }, newPlat);
-  }, [fbMutatePlatform, validatePurchaseData]);
+    if (Object.keys(changes).length) {
+      const newPlat = {
+        ...plat,
+        purchases: plat.purchases.map(p => p.id === purchaseId ? normalized : p)
+      };
+      const next = platformsRef.current.map(p => p.id === platformId ? newPlat : p);
+      platformsRef.current = next;
+      setPlatforms(next);
+      fbMutatePlatform(platformId, { type: 'purchase.update', id: purchaseId, changes }, newPlat);
+    }
+    if (!confirmCloud || !user || isGuest || isDemoActive) return true;
+    const uid = user.uid;
+    const hasPendingPurchase = () => getPendingMutations(uid).some(op =>
+      op.platformId === platformId && op.mutation.type === 'purchase.update' && op.mutation.id === purchaseId);
+    void flushPendingPlatformMutations();
+    const deadline = Date.now() + 30000;
+    while (auth.currentUser?.uid === uid && hasPendingPurchase() && Date.now() < deadline) {
+      if (!mutationFlushRunningRef.current) return false;
+      await new Promise<void>(resolve => window.setTimeout(resolve, 250));
+    }
+    return auth.currentUser?.uid === uid && !hasPendingPurchase();
+  }, [fbMutatePlatform, validatePurchaseData, user?.uid, isGuest, isDemoActive, flushPendingPlatformMutations]);
 
   const deletePurchase = useCallback((platformId: string, purchaseId: string) => {
     const plat = platformsRef.current.find(p => p.id === platformId);

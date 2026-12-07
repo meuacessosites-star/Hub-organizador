@@ -1,4 +1,4 @@
-import type { Platform } from '../types';
+import type { Platform, BundleItem } from '../types';
 import { applyPlatformMutation, type PlatformMutation } from './platformMutations';
 import { firebaseConfig, TARGET_DATABASE_ID } from './firebase';
 import {
@@ -159,8 +159,12 @@ export async function commitPlatformMutation(
 }
 
 export type PurchasePhotoDifference = {
-  platformId: string; purchaseId: string; name: string; local: number; remote: number;
+  platformId: string; purchaseId: string; itemId?: string; name: string; local: number; remote: number;
 };
+
+function itemPhotos(item: BundleItem): string[] {
+  return item.images?.length ? item.images : item.image ? [item.image] : [];
+}
 
 /** Compare the actual gallery lists, independently of the SDK cache. */
 export async function comparePurchasePhotos(uid: string, token: string, local: Platform[]): Promise<PurchasePhotoDifference[]> {
@@ -173,6 +177,16 @@ export async function comparePurchasePhotos(uid: string, token: string, local: P
       const a = (purchase.productImages || []).length;
       const b = (server.productImages || []).length;
       if (a !== b) differences.push({ platformId: platform.id, purchaseId: purchase.id, name: purchase.productName, local: a, remote: b });
+      for (const item of purchase.bundleItems || []) {
+        const remoteItem = (server.bundleItems || []).find(candidate => candidate.id === item.id);
+        if (!remoteItem) continue;
+        const localCount = itemPhotos(item).length;
+        const remoteCount = itemPhotos(remoteItem).length;
+        if (localCount !== remoteCount) differences.push({
+          platformId: platform.id, purchaseId: purchase.id, itemId: item.id,
+          name: purchase.productName + ' — ' + item.name, local: localCount, remote: remoteCount
+        });
+      }
     }
   }
   return differences;

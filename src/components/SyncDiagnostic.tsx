@@ -162,9 +162,9 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
           {photoDifferences.length > 0 && (
             <div className="space-y-2 text-[11px] text-amber-700 dark:text-amber-300">
               {photoDifferences.map(diff => (
-                <p key={diff.platformId + ':' + diff.purchaseId}>{diff.name}: {diff.local} neste aparelho · {diff.remote} na nuvem</p>
+                <p key={diff.platformId + ':' + diff.purchaseId + ':' + (diff.itemId || 'gallery')}>{diff.name}: {diff.local} neste aparelho · {diff.remote} na nuvem</p>
               ))}
-              {!pending && photoDifferences.some(diff => diff.local > diff.remote) && (
+              {!pending && photoDifferences.some(diff => !diff.itemId && diff.local > diff.remote) && (
                 <button type="button" disabled={recovering} onClick={recoverPhotos}
                   className="rounded-lg bg-indigo-600 px-3 py-2 font-semibold text-white disabled:opacity-50">
                   {recovering ? 'Enviando fotos…' : 'Sincronizar fotos deste aparelho'}
@@ -172,6 +172,7 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
               )}
             </div>
           )}
+          {needsAttention && props.error && <p role="status" className="text-[11px] text-amber-700 dark:text-amber-300">{props.error}</p>}
           {needsAttention && props.retryMessage && (
             <p role="status" aria-live="polite"
               className="rounded-lg border border-amber-500/20 p-2 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
