@@ -12,6 +12,7 @@ interface SyncDiagnosticProps {
   pending: boolean;
   queuedChanges: number;
   firebasePending: boolean;
+  missingCloudMediaCount: number;
   pendingPlatformDetails: Array<{ id: string; name: string; approximateKiB: number; unusuallyLarge: boolean }>;
   localPlatformData: Platform[];
   onRetry: () => void;
@@ -36,7 +37,7 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
   const [checkingServer, setCheckingServer] = useState(false);
   const [serverMessage, setServerMessage] = useState<string | null>(null);
 
-  const pending = props.pending || props.queuedChanges > 0 || props.firebasePending;
+  const pending = props.pending || props.queuedChanges > 0 || props.firebasePending || props.missingCloudMediaCount > 0;
   const mismatch = props.serverProfiles !== null && (
     props.serverProfiles !== props.localProfiles ||
     props.serverPlatforms !== props.localPlatforms
@@ -112,6 +113,11 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
                   ? 'Algumas alterações ainda precisam de confirmação. Seus dados locais não foram apagados.'
                   : 'Verificando a conexão com a nuvem…'}
           </p>
+          {props.missingCloudMediaCount > 0 && (
+            <p role="status" className="text-[11px] text-amber-700 dark:text-amber-300">
+              {props.missingCloudMediaCount} foto(s) ainda não carregadas neste dispositivo. A sincronização de imagens não está concluída.
+            </p>
+          )}
           {!props.isGuest && (
             <div className="flex flex-wrap gap-2">
               {needsAttention && (
