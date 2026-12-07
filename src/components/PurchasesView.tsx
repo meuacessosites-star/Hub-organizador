@@ -144,8 +144,8 @@ const CardCarousel = ({ images, productName, onOpenFullScreen }: { images: strin
   };
 
   return (
-    <div className="w-full flex flex-col bg-black">
-      <div className="w-full h-52 relative group/carousel overflow-hidden flex items-center justify-center bg-black/40">
+    <div className="w-full flex flex-col bg-neutral-100 dark:bg-black">
+      <div className="w-full h-52 relative group/carousel overflow-hidden flex items-center justify-center bg-neutral-100 dark:bg-black/40">
         {/* Blurred Background */}
         <div 
           className="absolute inset-0 bg-cover bg-center blur-2xl opacity-20 transition-all duration-500"
@@ -178,7 +178,7 @@ const CardCarousel = ({ images, productName, onOpenFullScreen }: { images: strin
 
       {/* Thumbnail Strip */}
       {images.length > 1 && (
-        <div className="h-14 flex items-center gap-2 px-3 overflow-x-auto scrollbar-hide border-t border-neutral-100 dark:border-[#2a2d40]/40">
+        <div className="h-14 flex items-center gap-2 px-3 overflow-x-auto scrollbar-hide border-t border-neutral-200 dark:border-[#2a2d40]/40">
           {images.map((img, i) => (
             <button
               key={`thumb-${i}`}
@@ -884,7 +884,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
-            className="flex flex-col items-center justify-center py-24 bg-neutral-900/20 rounded-2xl border border-dashed border-neutral-800 text-center"
+            className="flex flex-col items-center justify-center py-24 bg-neutral-100 dark:bg-neutral-900/20 rounded-2xl border border-dashed border-neutral-300 dark:border-neutral-800 text-center"
           >
             <Package className="w-12 h-12 text-neutral-400 dark:text-neutral-600 mb-3" />
             <h3 className="font-semibold text-neutral-700 dark:text-neutral-300 text-sm">
@@ -906,16 +906,16 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                   key={`pur-card-${purchase.platformId}-${purchase.id}-${pIdx}`}
                   id={`purchase-card-${purchase.id}`}
                   layoutId={`purchase-card-${purchase.id}`}
-                  className={`bg-[#0d0d0d] border rounded-2xl overflow-hidden transition-all duration-300 shadow-[0_15px_40px_rgba(0,0,0,0.5)] hover:shadow-[0_25px_60px_rgba(0,0,0,0.6)] hover:border-white/[0.1] flex flex-col group ${
+                  className={`bg-white dark:bg-[#0d0d0d] border rounded-2xl overflow-hidden transition-all duration-300 shadow-sm dark:shadow-[0_15px_40px_rgba(0,0,0,0.5)] hover:shadow-lg dark:hover:shadow-[0_25px_60px_rgba(0,0,0,0.6)] hover:border-neutral-300 dark:hover:border-white/[0.1] flex flex-col group ${
                     highlightedPurchaseId === purchase.id
                       ? 'border-indigo-500 ring-2 ring-indigo-500/50 shadow-[0_0_20px_rgba(79,70,229,0.3)]'
                       : showPurchaseBulkSelect && selectedPurchaseKeys.has(`${purchase.platformId}:${purchase.id}`)
                         ? 'border-indigo-500 ring-2 ring-indigo-500/45 shadow-[0_0_15px_rgba(79,70,229,0.25)]'
-                        : 'border-white/[0.05]'
+                        : 'border-neutral-200 dark:border-white/[0.05]'
                   }`}
                 >
                   {/* Card Header (Date & Tags) */}
-                  <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/[0.03] bg-white/[0.01]">
+                  <div className="flex items-center justify-between px-4 py-2.5 border-b border-neutral-200/70 dark:border-white/[0.03] bg-neutral-50/80 dark:bg-white/[0.01]">
                     <div className="flex items-center gap-2">
                       {showPurchaseBulkSelect && (
                         <button
@@ -925,13 +925,13 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                             e.stopPropagation();
                             handleToggleSelectPurchase(purchase.platformId, purchase.id);
                           }}
-                          className="p-1 rounded hover:bg-white/[0.08] text-neutral-400 hover:text-indigo-400 transition-colors cursor-pointer shrink-0"
+                          className="p-1 rounded hover:bg-neutral-200 dark:hover:bg-white/[0.08] text-neutral-500 dark:text-neutral-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors cursor-pointer shrink-0"
                           title="Selecionar compra"
                         >
                           {selectedPurchaseKeys.has(`${purchase.platformId}:${purchase.id}`) ? (
                             <CheckSquare className="w-4 h-4 text-indigo-400" />
                           ) : (
-                            <Square className="w-4 h-4 text-neutral-600" />
+                            <Square className="w-4 h-4 text-neutral-400 dark:text-neutral-600" />
                           )}
                         </button>
                       )}
@@ -993,7 +993,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                           />
                         </div>
                         <div className="flex flex-col">
-                          <span className="text-sm font-bold text-white tracking-tight group-hover:text-indigo-400 transition-colors">
+                          <span className="text-sm font-bold text-neutral-900 dark:text-white tracking-tight group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
                             {purchase.platformName}
                           </span>
                           <span className="text-[10px] font-semibold text-neutral-500 uppercase tracking-widest mt-0.5">
