@@ -840,7 +840,13 @@ export function useStorage() {
       platformsRef.current = next;
       return next;
     });
-    fbSet('platforms', newPlat.id, newPlat);
+    const initialWrite = fbSet('platforms', newPlat.id, newPlat);
+    pendingPlatformCreatesRef.current.set(newPlat.id, initialWrite);
+    void initialWrite.finally(() => {
+      if (pendingPlatformCreatesRef.current.get(newPlat.id) === initialWrite) {
+        pendingPlatformCreatesRef.current.delete(newPlat.id);
+      }
+    });
 
     // Sync any custom profiles in the new platform into profilePresets
     if (newPlat.profiles && newPlat.profiles.length > 0) {
@@ -875,10 +881,11 @@ export function useStorage() {
       const newPlat = { ...plat, ...updated };
       const next = prev.map((p) => (p.id === id ? newPlat : p));
       platformsRef.current = next;
-      fbSet('platforms', id, newPlat);
+      const changes = changedFields(plat, updated);
+      if (Object.keys(changes).length) void fbMutatePlatform(id, { type: 'platform.update', changes }, newPlat);
       return next;
     });
-  }, [fbSet]);
+  }, [fbMutatePlatform]);
 
   const deletePlatform = useCallback((id: string) => {
     setPlatforms((prev) => {
@@ -901,7 +908,7 @@ export function useStorage() {
       const newPlat = { ...plat, profiles: [...(plat.profiles || []), newProfile] };
       const next = prev.map((p) => (p.id === platformId ? newPlat : p));
       platformsRef.current = next;
-      fbSet('platforms', platformId, newPlat);
+      void fbMutatePlatform(platformId, { type: 'profile.add', profile: newProfile }, newPlat);
       return next;
     });
 
@@ -919,7 +926,7 @@ export function useStorage() {
     }
     
     return newProfile;
-  }, [fbSet]);
+  }, [fbMutatePlatform, fbSet]);
 
   const updateProfile = useCallback((platformId: string, profileId: string, updated: Partial<Profile>) => {
     setPlatforms((prev) => {
@@ -932,7 +939,11 @@ export function useStorage() {
       const newPlat = { ...plat, profiles: newProfiles };
       const next = prev.map((p) => (p.id === platformId ? newPlat : p));
       platformsRef.current = next;
-      fbSet('platforms', platformId, newPlat);
+      const oldProfile = (plat.profiles || []).find(p => p.id === profileId);
+      if (oldProfile) {
+        const changes = changedFields(oldProfile, updated);
+        if (Object.keys(changes).length) void fbMutatePlatform(platformId, { type: 'profile.update', id: profileId, changes }, newPlat);
+      }
       return next;
     });
 
@@ -947,7 +958,7 @@ export function useStorage() {
       profilePresetsRef.current = updatedPresets;
       fbSet('profilePresets', newPreset.id, newPreset);
     }
-  }, [fbSet]);
+  }, [fbSet, fbMutatePlatform]);
 
   const deleteProfile = useCallback((platformId: string, profileId: string) => {
     let deletedProfName = '';
@@ -964,7 +975,7 @@ export function useStorage() {
 
       const next = prev.map((p) => (p.id === platformId ? newPlat : p));
       platformsRef.current = next;
-      fbSet('platforms', platformId, newPlat);
+      void fbMutatePlatform(platformId, { type: 'profile.delete', id: profileId }, newPlat);
 
       if (deletedProfName) {
         const stillInPlatforms = next.some(p => (p.profiles || []).some(pr => pr.name.trim().toLowerCase() === deletedProfName.trim().toLowerCase()));
@@ -979,7 +990,7 @@ export function useStorage() {
 
       return next;
     });
-  }, [fbSet, fbDelete]);
+  }, [fbMutatePlatform, fbDelete]);
 
   // Purchase CRUD
   const validatePurchaseData = useCallback((productName: string, originalPrice: number, finalPrice: number) => {
@@ -1011,12 +1022,12 @@ export function useStorage() {
       const newPlat = { ...plat, purchases: [...(plat.purchases || []), newPurchase] };
       const next = prev.map((p) => (p.id === platformId ? newPlat : p));
       platformsRef.current = next;
-      fbSet('platforms', platformId, newPlat);
+      void fbMutatePlatform(platformId, { type: 'purchase.add', purchase: newPurchase }, newPlat);
       return next;
     });
-    
+
     return newPurchase;
-  }, [fbSet, validatePurchaseData]);
+  }, [fbMutatePlatform, validatePurchaseData]);
 
   const updatePurchase = useCallback((platformId: string, purchaseId: string, updated: Partial<Purchase>) => {
     setPlatforms((prev) => {
@@ -1036,10 +1047,13 @@ export function useStorage() {
 
       const next = prev.map((p) => (p.id === platformId ? newPlat : p));
       platformsRef.current = next;
-      fbSet('platforms', platformId, newPlat);
+      if (existingPur) {
+        const changes = changedFields(existingPur, updated);
+        if (Object.keys(changes).length) void fbMutatePlatform(platformId, { type: 'purchase.update', id: purchaseId, changes }, newPlat);
+      }
       return next;
     });
-  }, [fbSet, validatePurchaseData]);
+  }, [fbMutatePlatform, validatePurchaseData]);
 
   const deletePurchase = useCallback((platformId: string, purchaseId: string) => {
     setPlatforms((prev) => {
@@ -1051,10 +1065,10 @@ export function useStorage() {
 
       const next = prev.map((p) => (p.id === platformId ? newPlat : p));
       platformsRef.current = next;
-      fbSet('platforms', platformId, newPlat);
+      void fbMutatePlatform(platformId, { type: 'purchase.delete', id: purchaseId }, newPlat);
       return next;
     });
-  }, [fbSet]);
+  }, [fbMutatePlatform]);
 
   // Status CRUD
   const addStatus = useCallback((status: Omit<Status, 'id' | 'isCustom'>) => {
