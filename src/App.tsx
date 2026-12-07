@@ -70,7 +70,7 @@ export default function App() {
     reorderProfilePresets,
     cloudSyncStatus, cloudPendingWrites, cloudLastConfirmed, cloudProfileCount,
     cloudPlatformCount, cloudSyncError, cloudChecking, verifyCloudSync,
-    queuedMutationCount, firebasePendingWrites, retryCloudSync,
+    queuedMutationCount, firebasePendingWrites, retryCloudSync, cloudRetrying, cloudRetryMessage,
   } = useStorage();
 
   const [isTutorialActive, setIsTutorialActive] = useState(false);
@@ -524,6 +524,8 @@ export default function App() {
               queuedChanges={queuedMutationCount}
               firebasePending={firebasePendingWrites}
               onRetry={retryCloudSync}
+              retrying={cloudRetrying}
+              retryMessage={cloudRetryMessage}
               lastConfirmed={cloudLastConfirmed}
               localPlatforms={userPlatforms.length}
               localProfiles={userPlatforms.reduce((sum, platform) => sum + (platform.profiles?.length || 0), 0)}
