@@ -75,7 +75,7 @@ export const safeUrl = (url: string | undefined): string | undefined => {
  * Resultados finais são alternativas, não etapas consecutivas.
  * Status personalizados ficam entre o envio e o resultado, mantendo a ordem relativa.
  */
-import type { Status } from '../types';
+import type { Purchase, Status } from '../types';
 
 const PURCHASE_STAGES = ['pedido_feito', 'enviado', 'saiu_entrega'] as const;
 const PURCHASE_OUTCOMES = ['entregue', 'cancelado', 'devolvido'] as const;
@@ -116,6 +116,48 @@ export function localCalendarDate(date: Date = new Date()): string {
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+/**
+ * Mantém o resultado do conjunto coerente com os status dos seus itens.
+ * Só conclui automaticamente depois que TODOS os itens (pelo menos dois)
+ * estão entregues. Não altera compras avulsas nem etapas intermediárias.
+ *
+ * Se um item já concluído for corrigido para uma etapa anterior, desfaz
+ * a conclusão automática para não exibir uma entrega que não aconteceu.
+ * A edição manual do status principal continua disponível.
+ */
+export function syncBundledPurchaseDelivery<
+  T extends Pick<Purchase, 'isBundle' | 'bundleItems' | 'status' | 'deliveryDate'>
+>(purchase: T, previous?: Pick<Purchase, 'isBundle' | 'bundleItems' | 'status' | 'deliveryDate'>): T {
+  const items = purchase.bundleItems || [];
+  if (!purchase.isBundle || items.length < 2) return purchase;
+
+  const allDelivered = items.every(item => item.status === 'entregue');
+  if (allDelivered) {
+    if (purchase.status === 'entregue') return purchase;
+    return {
+      ...purchase,
+      status: 'entregue',
+      deliveryDate: purchase.deliveryDate || localCalendarDate()
+    };
+  }
+
+  const previouslyAllDelivered = previous?.isBundle &&
+    (previous.bundleItems?.length || 0) >= 2 &&
+    previous.bundleItems!.every(item => item.status === 'entregue');
+  if (previouslyAllDelivered && purchase.status === 'entregue') {
+    // Reflete a etapa menos avançada ainda pendente, sem inventar
+    // que o pedido inteiro chegou. Cancelado/devolvido continuam editáveis.
+    const progress = ['pedido_feito', 'enviado', 'saiu_entrega'];
+    const pendingStages = items.filter(item => item.status !== 'entregue')
+      .map(item => progress.indexOf(item.status || 'pedido_feito'))
+      .filter(index => index >= 0);
+    const stage = pendingStages.length ? progress[Math.min(...pendingStages)] : 'pedido_feito';
+    return { ...purchase, status: stage, deliveryDate: undefined };
+  }
+
+  return purchase;
 }
 
 export function formatCalendarDateBR(value: string): string {
