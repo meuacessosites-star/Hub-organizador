@@ -493,8 +493,10 @@ export function useStorage() {
         checkRemoteChangesAndNotify('platforms', snap);
 
         setCloudPendingWrites(snap.metadata.hasPendingWrites);
-        setCloudSyncStatus(snap.metadata.fromCache ? 'cache' : 'online');
-        if (!snap.metadata.fromCache) {
+        setCloudSyncStatus(
+          snap.metadata.fromCache ? 'cache' : 'online'
+        );
+        if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) {
           setCloudLastConfirmed(new Date().toISOString());
           setCloudSyncError(null);
           setCloudPlatformCount(snap.size);
@@ -1330,6 +1332,8 @@ export function useStorage() {
       setCloudPlatformCount(remote.length);
       setCloudProfileCount(cloudProfiles);
       setCloudLastConfirmed(new Date().toISOString());
+      // This is a direct server read; queued local changes may still be awaiting
+      // commit. Do not claim that pending writes have been acknowledged here.
       setCloudSyncStatus('online');
       setCloudSyncError(null);
       const localProfileCount = local.reduce((sum, p) => sum + (p.profiles || []).length, 0);
