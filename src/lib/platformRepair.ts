@@ -123,34 +123,58 @@ export async function externalizePlatformImages<T>(
   return converted;
 }
 
-/** Read-only server counts independent of Firestore's offline write queue.
- *  Count media documents separately so they never appear as platforms. */
-export async function inspectCloudRecords(uid: string, token: string): Promise<{
-  platforms: number; profiles: number; purchases: number; mediaParts: number;
+/** Read-only verification of documents the signed-in user can already see.
+ * Firestore rules can allow get on /platforms/{id} while forbidding list on
+ * /platforms. Never enumerate the collection or change security rules.
+ */
+export async function inspectCloudRecords(
+  uid: string, token: string, visiblePlatformIds: string[]
+): Promise<{
+  platforms: number; profiles: number; purchases: number;
+  mediaParts: number; missingPlatforms: number;
 }> {
+  const ids = [...new Set(visiblePlatformIds.filter(id => !!id && !id.startsWith('img-')))];
+  if (ids.length > 100) throw new Error('Há mais plataformas do que o diagnóstico consegue verificar.');
   let platforms = 0;
   let profiles = 0;
   let purchases = 0;
-  let mediaParts = 0;
-  let pageToken = '';
-  let pages = 0;
-  do {
-    if (++pages > 200) throw new Error('A consulta encontrou páginas demais.');
-    const path = '/users/' + encodeURIComponent(uid) + '/platforms?pageSize=100' +
-      (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '');
-    const result = await requestRest<{ documents?: RestDocument[]; nextPageToken?: string }>(token, path);
-    for (const document of result.documents || []) {
-      if (document.fields?.mediaKind?.stringValue === 'hub-platform-media-part-v1') {
-        mediaParts++;
+  let missingPlatforms = 0;
+  const mediaRefs = new Map<string, number>();
+
+  for (const id of ids) {
+    let platform: Platform;
+    try {
+      ({ platform } = await serverPlatformForBackup(uid, token, id));
+    } catch (error) {
+      if ((error as Error).message.includes('Firestore HTTP 404')) {
+        missingPlatforms++;
         continue;
       }
-      platforms++;
-      profiles += document.fields?.profiles?.arrayValue?.values?.length || 0;
-      purchases += document.fields?.purchases?.arrayValue?.values?.length || 0;
+      throw error;
     }
-    pageToken = result.nextPageToken || '';
-  } while (pageToken);
-  return { platforms, profiles, purchases, mediaParts };
+
+    platforms++;
+    profiles += (platform.profiles || []).length;
+    purchases += (platform.purchases || []).length;
+    // Counts references to uploaded image parts without downloading or
+    // exposing sensitive picture contents.
+    mapMediaStrings(platform, value => {
+      if (value.startsWith('hubimg:')) {
+        const splitAt = value.lastIndexOf(':');
+        const numberOfParts = Number(value.slice(splitAt + 1));
+        if (Number.isInteger(numberOfParts) && numberOfParts > 0 && numberOfParts <= 250) {
+          mediaRefs.set(value, numberOfParts);
+        }
+      }
+      return value;
+    });
+  }
+
+  return {
+    platforms, profiles, purchases,
+    mediaParts: [...mediaRefs.values()].reduce((sum, value) => sum + value, 0),
+    missingPlatforms
+  };
 }
 
 export interface RepairResult {
