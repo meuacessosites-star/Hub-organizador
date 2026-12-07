@@ -3,7 +3,7 @@ import { Tag, Category, Platform, Status, Profile, Purchase, ProfilePreset } fro
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { db, auth } from '../firebase';
-import { collection, doc, onSnapshot, setDoc, deleteDoc, getDocsFromServer, runTransaction } from 'firebase/firestore';
+import { collection, doc, onSnapshot, setDoc, deleteDoc, getDocsFromServer, runTransaction, enableNetwork, waitForPendingWrites } from 'firebase/firestore';
 import { safeParse, safeSetItem, safeGetItem, safeRemoveItem, orderPurchaseStatuses } from '../lib/utils';
 import { handleFirestoreError, OperationType } from '../utils/firebaseErrors';
 import { applyPlatformMutation, changedFields, type PlatformMutation } from '../lib/platformMutations';
@@ -172,6 +172,9 @@ export function useStorage() {
   const [cloudPlatformCount, setCloudPlatformCount] = useState<number | null>(null);
   const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
   const [cloudChecking, setCloudChecking] = useState(false);
+  const [cloudRetrying, setCloudRetrying] = useState(false);
+  const [cloudRetryMessage, setCloudRetryMessage] = useState<string | null>(null);
+  const cloudRetryRunningRef = useRef(false);
   
   const [statuses, setStatuses] = useState<Status[]>(DEFAULT_STATUSES);
 
@@ -302,6 +305,9 @@ export function useStorage() {
       firebasePendingRef.current = false;
       setCloudPendingWrites(false);
       setCloudLastConfirmed(null);
+      setCloudRetryMessage(null);
+      setCloudRetrying(false);
+      cloudRetryRunningRef.current = false;
       setCloudProfileCount(null);
       setCloudPlatformCount(null);
       setCloudSyncError(null);
@@ -1447,19 +1453,82 @@ export function useStorage() {
     }
   }, [user, isGuest, fbDelete]);
 
-  // An explicit retry: queued operations are replayed against the latest
-  // server document. Nothing is discarded even if the attempt fails.
+  // Firebase SDK writes and the application's custom operation queue are
+  // independent. A retry must check BOTH, not just replay custom operations.
   const retryCloudSync = useCallback(async () => {
-    if (!user || isGuest || isDemoActive) return;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      addToast('Sem internet. Suas alterações estão guardadas neste aparelho.', 'warning', 5000);
-      return;
+    if (!user || isGuest || isDemoActive || cloudRetryRunningRef.current) return;
+    cloudRetryRunningRef.current = true;
+    setCloudRetrying(true);
+    setCloudRetryMessage('Verificando conexão e gravações pendentes…');
+    const timeout = <T,>(task: Promise<T>, milliseconds: number): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        const timer = window.setTimeout(() =>
+          reject(new Error('timeout')), milliseconds);
+        task.then(
+          value => { window.clearTimeout(timer); resolve(value); },
+          error => { window.clearTimeout(timer); reject(error); }
+        );
+      });
+    try {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setCloudRetryMessage('Este aparelho está sem conexão. As alterações continuam armazenadas localmente.');
+        return;
+      }
+
+      // Re-enable Firestore's network if previously disabled or paused.
+      // Do not clear its cache: it may contain the user's only copy of edits.
+      await timeout(enableNetwork(db), 10000);
+
+      if (firebasePendingRef.current) {
+        setCloudRetryMessage('Aguardando confirmação de gravações do Firebase…');
+        // Official API also covers writes recovered from a previous session.
+        // The timeout avoids an unresponsive button on a disconnected SDK.
+        await timeout(waitForPendingWrites(db), 15000);
+        firebasePendingRef.current = false;
+        setFirebasePendingWrites(false);
+      }
+
+      setCloudRetryMessage('Conferindo alterações e dados do servidor…');
+      await flushPendingPlatformMutations();
+
+      // A direct server fetch diagnoses connection/auth failures even when
+      // no custom queue exists. This read never replaces local data.
+      const snap = await timeout(
+        getDocsFromServer(collection(db, 'users', user.uid, 'platforms')), 12000
+      );
+      setCloudPlatformCount(snap.size);
+      setCloudProfileCount(snap.docs.reduce((sum, document) =>
+        sum + ((document.data() as Platform).profiles || []).length, 0));
+      setCloudLastConfirmed(new Date().toISOString());
+      const remaining = getPendingMutations(user.uid).length;
+      setQueuedMutationCount(remaining);
+      setCloudPendingWrites(firebasePendingRef.current || remaining > 0);
+      if (remaining > 0 || firebasePendingRef.current) {
+        setCloudRetryMessage(`Servidor acessível, mas ainda há ${remaining} alteração(ões) na fila. Os dados locais foram preservados.`);
+      } else {
+        setCloudSyncStatus('online');
+        setCloudSyncError(null);
+        setCloudRetryMessage('Servidor consultado e gravações anteriores confirmadas. Confira os dados no outro aparelho.');
+      }
+    } catch (error) {
+      const code = (error as { code?: string })?.code || '';
+      const timedOut = (error as Error)?.message === 'timeout';
+      const detail = timedOut
+        ? 'O Firebase não respondeu dentro do limite de verificação. A sincronização ainda não foi confirmada.'
+        : code.includes('permission-denied')
+          ? 'O Firebase recusou a permissão de acesso. Verifique a conta conectada e as permissões do projeto.'
+          : code.includes('unauthenticated')
+            ? 'O Firebase não reconheceu esta sessão. Verifique sua autenticação.'
+            : 'Não foi possível obter confirmação do Firebase. Verifique a internet e tente novamente.';
+      setCloudRetryMessage(`${detail} Não limpe os dados deste navegador.`);
+      setCloudSyncError(detail);
+      setCloudSyncStatus('error');
+      console.error('[Cloud Sync Retry]', error);
+    } finally {
+      cloudRetryRunningRef.current = false;
+      setCloudRetrying(false);
     }
-    await flushPendingPlatformMutations();
-    if (pendingMutationsRef.current.length === 0 && !firebasePendingRef.current) {
-      addToast('Nenhuma alteração pendente neste aparelho.', 'success', 3500);
-    }
-  }, [user?.uid, isGuest, isDemoActive, flushPendingPlatformMutations, addToast]);
+  }, [user?.uid, isGuest, isDemoActive, flushPendingPlatformMutations]);
 
   // Confirma os dados diretamente no servidor, sem usar cache e sem
   // sobrescrever/mesclar informações de nenhum dispositivo.
@@ -1509,7 +1578,7 @@ export function useStorage() {
     isDemoActive, setDemoActive,
     cloudSyncStatus, cloudPendingWrites, cloudLastConfirmed, cloudProfileCount,
     cloudPlatformCount, cloudSyncError, cloudChecking, verifyCloudSync,
-    queuedMutationCount, firebasePendingWrites, retryCloudSync,
+    queuedMutationCount, firebasePendingWrites, retryCloudSync, cloudRetrying, cloudRetryMessage,
   }), [
     tags, addTag, updateTag, deleteTag,
     categories, addCategory, updateCategory, deleteCategory, saveCategories,
@@ -1523,6 +1592,6 @@ export function useStorage() {
     isDemoActive, setDemoActive,
     cloudSyncStatus, cloudPendingWrites, cloudLastConfirmed, cloudProfileCount,
     cloudPlatformCount, cloudSyncError, cloudChecking, verifyCloudSync,
-    queuedMutationCount, firebasePendingWrites, retryCloudSync
+    queuedMutationCount, firebasePendingWrites, retryCloudSync, cloudRetrying, cloudRetryMessage
   ]);
 }
