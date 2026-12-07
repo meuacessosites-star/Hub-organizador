@@ -477,23 +477,43 @@ export function useStorage() {
       const platRef = collection(db, 'users', user.uid, 'platforms');
       unsubs.push(onSnapshot(platRef, { includeMetadataChanges: true }, (snap) => {
         if (isClearingRef.current || isDemoActive) return;
-        
+
         checkRemoteChangesAndNotify('platforms', snap);
 
-        if (!snap.empty) {
-          const cloudPlats = snap.docs.map(d => {
-            const data = d.data() as Platform;
-            return { ...data, id: d.id, ownerId: user.uid };
-          });
+        // Firestore may first deliver an incomplete/offline IndexedDB cache.
+        // Do not erase a more complete local copy before a server response.
+        if (snap.metadata.fromCache && localPlats.length > 0) return;
 
-          setPlatforms(cloudPlats);
-          platformsRef.current = cloudPlats;
-          safeSetItem(`hub_user_${user.uid}_platforms`, JSON.stringify(cloudPlats));
-        } else {
-          setPlatforms([]);
-          platformsRef.current = [];
-          safeSetItem(`hub_user_${user.uid}_platforms`, '[]');
+        const cloudPlats = snap.docs.map(d => {
+          const data = d.data() as Platform;
+          return { ...data, id: d.id, ownerId: user.uid };
+        });
+
+        // Safeguard: if locally cached profiles/purchases are absent from the
+        // confirmed server snapshot, preserve the local copy for recovery.
+        // Never push them back automatically (could resurrect deletions or
+        // overwrite changes made on a second device).
+        if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) {
+          const current = platformsRef.current;
+          const locallyMissing = current.some(local => {
+            const remote = cloudPlats.find(p => p.id === local.id);
+            return !remote ||
+              (local.profiles || []).some(profile => !(remote.profiles || []).some(p => p.id === profile.id)) ||
+              (local.purchases || []).some(purchase => !(remote.purchases || []).some(p => p.id === purchase.id));
+          });
+          if (locallyMissing && current.length > 0) {
+            const key = `hub_user_${user.uid}_platforms_recovery`;
+            const existing = safeParse<{ savedAt: string; platforms: Platform[] } | null>(safeGetItem(key), null);
+            if (!existing) {
+              const saved = safeSetItem(key, JSON.stringify({ savedAt: new Date().toISOString(), platforms: current }));
+              if (saved) addToast('Alguns dados deste dispositivo não estavam na nuvem. Uma cópia local foi preservada para recuperação.', 'warning', 7000);
+            }
+          }
         }
+
+        setPlatforms(cloudPlats);
+        platformsRef.current = cloudPlats;
+        safeSetItem(`hub_user_${user.uid}_platforms`, JSON.stringify(cloudPlats));
       }, (err) => {
         handleFirestoreError(err, OperationType.GET, `users/${user.uid}/platforms`);
       }));
@@ -562,41 +582,10 @@ export function useStorage() {
     return () => unsubs.forEach(unsub => unsub());
   }, [user, authLoading, isDemoActive]);
 
-  // One-time initial backup/migration logic
-  const hasAttemptedInitialBackup = useRef(false);
-  useEffect(() => {
-    if (authLoading || !user || isGuest || isDemoActive || hasAttemptedInitialBackup.current) return;
-
-    const performInitialBackup = async () => {
-      hasAttemptedInitialBackup.current = true;
-      console.log('useStorage: Checking for initial data backup/migration...');
-      
-      // We only backup if local storage has non-default data
-      // For simplicity, we'll just check if any platforms exist or if tags/categories differ from defaults
-      const savedPlats = safeGetItem(`hub_user_${user.uid}_platforms`);
-      if (!savedPlats || savedPlats === '[]') {
-        console.log('useStorage: No platforms found for initial backup, skipping.');
-        return;
-      }
-
-      const currentPlats = platformsRef.current;
-      if (currentPlats.length > 0) {
-        console.log(`useStorage: Performing initial backup of ${currentPlats.length} platforms.`);
-        for (const p of currentPlats) {
-          await fbSet('platforms', p.id, p);
-        }
-        // Also backup tags/categories if they exist
-        for (const t of tagsRef.current) await fbSet('tags', t.id, t);
-        for (const c of categoriesRef.current) if (c.isCustom) await fbSet('categories', c.id, c);
-        for (const s of statusesRef.current) if (s.isCustom) await fbSet('statuses', s.id, s);
-        for (const p of profilePresetsRef.current) await fbSet('profilePresets', p.id, p);
-      }
-    };
-
-    // Small delay to ensure state is loaded from local storage
-    const timer = setTimeout(performInitialBackup, 2000);
-    return () => clearTimeout(timer);
-  }, [user, authLoading, isGuest]);
+  // IMPORTANT: Do not automatically reupload locally cached platforms at startup.
+  // That old migration could overwrite a newer server version from another device.
+  // The server snapshot is authoritative; missing local records are archived below
+  // so they can be recovered explicitly without silent, destructive merging.
 
   // Sync to local storage for offline / instant render when state updates
   const lastTagsRef = useRef<string | null>(null);
@@ -686,12 +675,13 @@ export function useStorage() {
       recentLocalWritesRef.current.add(`${collectionName}/${id}`);
       try {
         const cleanData = sanitizeForFirestore(data);
-        console.log(`[Firestore Write Start] Sincronizando com Firestore: coleção='${collectionName}', docId='${id}'`, cleanData);
+        console.log(`[Firestore Write Start] Sincronizando com Firestore: coleção='${collectionName}', docId='${id}'`);
         await setDoc(doc(db, 'users', user.uid, collectionName, id), cleanData);
         console.log(`[Firestore Write Success] Sucesso ao persistir no Firestore: coleção='${collectionName}', docId='${id}'`);
       } catch (err) {
         console.error(`[Firestore Write Error] Falha ao persistir no Firestore: coleção='${collectionName}', docId='${id}'`, err);
         handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}/${collectionName}/${id}`);
+        addToast('Falha ao salvar na nuvem. Verifique a conexão; a alteração pode estar apenas neste dispositivo.', 'error', 7000);
       }
     } else {
       console.log(`[Firestore Write Ignored] Ignorado (usuário visitante/não autenticado): coleção='${collectionName}', docId='${id}'`);
@@ -712,6 +702,7 @@ export function useStorage() {
       } catch (err) {
         console.error(`[Firestore Delete Error] Falha ao deletar do Firestore: coleção='${collectionName}', docId='${id}'`, err);
         handleFirestoreError(err, OperationType.DELETE, `users/${user.uid}/${collectionName}/${id}`);
+        addToast('Falha ao sincronizar a exclusão na nuvem. Confira a conexão.', 'error', 7000);
       }
     } else {
       console.log(`[Firestore Delete Ignored] Ignorado (usuário visitante/não autenticado): coleção='${collectionName}', docId='${id}'`);
