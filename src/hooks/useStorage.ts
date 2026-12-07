@@ -3,9 +3,10 @@ import { Tag, Category, Platform, Status, Profile, Purchase, ProfilePreset } fro
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { db, auth } from '../firebase';
-import { collection, doc, onSnapshot, setDoc, deleteDoc, getDocsFromServer } from 'firebase/firestore';
+import { collection, doc, onSnapshot, setDoc, deleteDoc, getDocsFromServer, runTransaction } from 'firebase/firestore';
 import { safeParse, safeSetItem, safeGetItem, safeRemoveItem, orderPurchaseStatuses } from '../lib/utils';
 import { handleFirestoreError, OperationType } from '../utils/firebaseErrors';
+import { applyPlatformMutation, changedFields, type PlatformMutation } from '../lib/platformMutations';
 
 const DEFAULT_TAGS: Tag[] = [
   { id: 'tag-1', name: 'Importante', emoji: '⭐', color: '#f59e0b' },
@@ -247,6 +248,7 @@ export function useStorage() {
   const tagsRef = useRef<Tag[]>(DEFAULT_TAGS);
   const categoriesRef = useRef<Category[]>(DEFAULT_CATEGORIES);
   const platformsRef = useRef<Platform[]>([]);
+  const pendingPlatformCreatesRef = useRef(new Map<string, Promise<void>>());
   const statusesRef = useRef<Status[]>(DEFAULT_STATUSES);
   const profilePresetsRef = useRef<ProfilePreset[]>(DEFAULT_PROFILE_PRESETS);
 
@@ -733,6 +735,47 @@ export function useStorage() {
       console.log(`[Firestore Delete Ignored] Ignorado (usuário visitante/não autenticado): coleção='${collectionName}', docId='${id}'`);
     }
   }, [isDemoActive, user, isGuest]);
+
+  // Make independent profile/purchase changes against the latest Firestore
+  // document, instead of replacing arrays with a stale device copy.
+  const fbMutatePlatform = useCallback(async (
+    platformId: string, mutation: PlatformMutation, offlineCopy: Platform
+  ) => {
+    if (isDemoActive || !user || isGuest) return;
+    const uid = user.uid;
+    const key = `platforms/${platformId}`;
+    recentLocalWritesRef.current.add(key);
+
+    // Keep the existing offline queue when the device is demonstrably offline.
+    // Online edits use transactions to prevent overwriting independent changes.
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      addToast('Sem internet: alteração guardada neste dispositivo. Evite editar a mesma plataforma em outro aparelho até sincronizar.', 'warning', 6000);
+      await fbSet('platforms', platformId, offlineCopy);
+      return;
+    }
+
+    try {
+      // A new platform might have been created a moment before its first profile.
+      // Its creation must be acknowledged before reading it in a transaction.
+      const initialWrite = pendingPlatformCreatesRef.current.get(platformId);
+      if (initialWrite) await initialWrite;
+
+      const ref = doc(db, 'users', uid, 'platforms', platformId);
+      await runTransaction(db, async transaction => {
+        const snapshot = await transaction.get(ref);
+        if (!snapshot.exists()) throw new Error('A plataforma não existe mais na nuvem. A alteração local foi preservada.');
+        const remote = { ...(snapshot.data() as Platform), id: platformId, ownerId: uid };
+        const next = applyPlatformMutation(remote, mutation);
+        transaction.set(ref, sanitizeForFirestore(next));
+      });
+    } catch (err) {
+      console.error('[Platform Sync] Não foi possível concluir a alteração:', err);
+      handleFirestoreError(err, OperationType.WRITE, `users/${uid}/platforms/${platformId}`);
+      setCloudSyncStatus('error');
+      setCloudSyncError('Uma alteração não foi confirmada na nuvem. Não limpe os dados deste dispositivo.');
+      addToast('A alteração ainda não foi confirmada no servidor. Confira Sincronização antes de editar em outro aparelho.', 'error', 7000);
+    }
+  }, [user?.uid, isGuest, isDemoActive, fbSet, sanitizeForFirestore, addToast]);
 
   // Tag CRUD (Optimistic local updates + async Firestore backup)
   const addTag = useCallback((tag: Omit<Tag, 'id'>) => {
