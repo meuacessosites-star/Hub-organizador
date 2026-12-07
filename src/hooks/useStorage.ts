@@ -7,7 +7,8 @@ import { collection, doc, onSnapshot, setDoc, deleteDoc, getDocsFromServer, runT
 import { safeParse, safeSetItem, safeGetItem, safeRemoveItem, orderPurchaseStatuses } from '../lib/utils';
 import { handleFirestoreError, OperationType } from '../utils/firebaseErrors';
 import { applyPlatformMutation, changedFields, type PlatformMutation } from '../lib/platformMutations';
-import { collectPlatformMedia, hydratePlatformMedia, replaceKnownMedia, splitMediaDataUrl, isMediaDocument, estimateFirestoreBytes, type MediaPartDocument } from '../lib/platformMedia';
+import { collectPlatformMedia, hydratePlatformMedia, replaceKnownMedia, isMediaDocument, estimateFirestoreBytes } from '../lib/platformMedia';
+import { externalizePlatformImages } from '../lib/platformRepair';
 
 const DEFAULT_TAGS: Tag[] = [
   { id: 'tag-1', name: 'Importante', emoji: '⭐', color: '#f59e0b' },
@@ -779,7 +780,14 @@ export function useStorage() {
     if (user && !isGuest) {
       recentLocalWritesRef.current.add(`${collectionName}/${id}`);
       try {
-        const cleanData = sanitizeForFirestore(data);
+        const prepared = await externalizePlatformImages(
+          user.uid, await auth.currentUser!.getIdToken(),
+          data, hydratedMediaRef.current
+        );
+        const cleanData = sanitizeForFirestore(prepared);
+        if (estimateFirestoreBytes(cleanData) >= 800 * 1024) {
+          throw new Error('Registro maior do que o limite seguro do Firestore. Nenhum dado foi apagado.');
+        }
         console.log(`[Firestore Write Start] Sincronizando com Firestore: coleção='${collectionName}', docId='${id}'`);
         await setDoc(doc(db, 'users', user.uid, collectionName, id), cleanData);
         console.log(`[Firestore Write Success] Sucesso ao persistir no Firestore: coleção='${collectionName}', docId='${id}'`);
@@ -829,13 +837,21 @@ export function useStorage() {
         try {
           const initialWrite = pendingPlatformCreatesRef.current.get(op.platformId);
           if (initialWrite) await initialWrite;
+          const preparedMutation = await externalizePlatformImages(
+            uid, await auth.currentUser!.getIdToken(),
+            op.mutation, hydratedMediaRef.current
+          );
           const ref = doc(db, 'users', uid, 'platforms', op.platformId);
           await runTransaction(db, async transaction => {
             const snapshot = await transaction.get(ref);
             if (!snapshot.exists()) throw new Error('A plataforma não existe mais na nuvem.');
             const remote = { ...(snapshot.data() as Platform), id: op.platformId, ownerId: uid };
-            const merged = applyPlatformMutation(remote, op.mutation);
-            transaction.set(ref, sanitizeForFirestore(merged));
+            const merged = applyPlatformMutation(remote, preparedMutation);
+            const clean = sanitizeForFirestore(replaceKnownMedia(merged, hydratedMediaRef.current));
+            if (estimateFirestoreBytes(clean) >= 800 * 1024) {
+              throw new Error('A plataforma ainda está acima do limite seguro; faça o backup e a recuperação primeiro.');
+            }
+            transaction.set(ref, clean);
           });
           pendingMutationsRef.current.shift();
           persistPendingMutations(uid);
@@ -1526,8 +1542,9 @@ export function useStorage() {
           getDocsFromServer(collection(db, 'users', user.uid, 'platforms')), 12000
         );
         serverResponded = true;
-        setCloudPlatformCount(snapshot.size);
-        setCloudProfileCount(snapshot.docs.reduce((sum, entry) =>
+        const realDocs = snapshot.docs.filter(entry => !isMediaDocument(entry.data()));
+        setCloudPlatformCount(realDocs.length);
+        setCloudProfileCount(realDocs.reduce((sum, entry) =>
           sum + ((entry.data() as Platform).profiles || []).length, 0));
         setCloudLastConfirmed(new Date().toISOString());
       } catch (error) {
@@ -1596,7 +1613,8 @@ export function useStorage() {
     setCloudChecking(true);
     try {
       const snap = await getDocsFromServer(collection(db, 'users', user.uid, 'platforms'));
-      const remote = snap.docs.map(d => ({ ...(d.data() as Platform), id: d.id }));
+      const remote = snap.docs.filter(d => !isMediaDocument(d.data()))
+        .map(d => ({ ...(d.data() as Platform), id: d.id }));
       const cloudProfiles = remote.reduce((sum, p) => sum + (p.profiles || []).length, 0);
       const local = platformsRef.current;
       setCloudPlatformCount(remote.length);
