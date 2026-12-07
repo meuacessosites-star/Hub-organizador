@@ -88,7 +88,7 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
   };
 
   return (
-    <section className="max-w-full min-w-0 -mt-8 rounded-xl border border-neutral-200/70 dark:border-white/10 bg-white/70 dark:bg-white/[0.025] px-3 py-2.5 text-xs">
+    <section className="relative max-w-full min-w-0 shrink-0 rounded-xl border border-neutral-200/70 dark:border-white/10 bg-white/70 dark:bg-white/[0.025] px-3 py-2.5 text-xs">
       <div className="flex min-w-0 items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
           <StatusIcon className={`h-4 w-4 shrink-0 ${synced ? 'text-emerald-500' : needsAttention ? 'text-amber-500' : 'text-neutral-400'}`} />
