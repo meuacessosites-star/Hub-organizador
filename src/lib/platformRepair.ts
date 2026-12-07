@@ -93,6 +93,36 @@ export function makeRecoveryBackup(local: Platform, remote: Platform | null): Bl
   }, null, 2)], { type: 'application/json;charset=utf-8' });
 }
 
+/**
+ * Upload new pictures separately before a normal platform mutation. The
+ * caller may keep hydrated data URLs for preview; Firestore receives only
+ * short references. Existing already uploaded pictures reuse their refs.
+ */
+export async function externalizePlatformImages<T>(
+  uid: string, token: string, value: T,
+  knownReferences: Map<string, string>
+): Promise<T> {
+  const pieces: MediaPartDocument[] = [];
+  const upcoming = new Map<string, string>();
+  const converted = mapMediaStrings(value, source => {
+    if (!source.startsWith('data:image/')) return source;
+    const existing = knownReferences.get(source) || upcoming.get(source);
+    if (existing) return existing;
+    const result = splitMediaDataUrl(source, uid);
+    pieces.push(...result.documents);
+    upcoming.set(source, result.ref);
+    return result.ref;
+  });
+  for (const part of pieces) {
+    await requestRest<RestDocument>(token,
+      pathFor(uid, part.id) + '?currentDocument.exists=false',
+      { method: 'PATCH', body: JSON.stringify(dataDocument(part as unknown as Record<string, unknown>)) });
+  }
+  // Store references only after all pieces have been successfully confirmed.
+  for (const [source, ref] of upcoming) knownReferences.set(source, ref);
+  return converted;
+}
+
 export interface RepairResult {
   numberOfMediaParts: number;
   platformSizeKiB: number;
