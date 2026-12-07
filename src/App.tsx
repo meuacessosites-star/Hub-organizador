@@ -26,6 +26,7 @@ import { ScrollButtons } from './components/ScrollButtons';
 import { OnboardingTutorial } from './components/OnboardingTutorial';
 import { ProfilesView } from './components/ProfilesView';
 import { QuickAddMenu } from './components/QuickAddMenu';
+import { SyncDiagnostic } from './components/SyncDiagnostic';
 import { Plus } from 'lucide-react';
 
 import { useTheme } from './context/ThemeContext';
@@ -67,6 +68,8 @@ export default function App() {
     updateProfilePreset,
     deleteProfilePreset,
     reorderProfilePresets,
+    cloudSyncStatus, cloudPendingWrites, cloudLastConfirmed, cloudProfileCount,
+    cloudPlatformCount, cloudSyncError, cloudChecking, verifyCloudSync,
   } = useStorage();
 
   const [isTutorialActive, setIsTutorialActive] = useState(false);
@@ -511,7 +514,22 @@ export default function App() {
 
           {/* Core Body Container */}
           <main className="flex-1 p-4 sm:p-6 lg:p-8 flex flex-col gap-12">
-            
+            <SyncDiagnostic
+              accountEmail={user.email || ''}
+              uid={user.uid}
+              isGuest={user.isAnonymous || user.uid.startsWith('guest_')}
+              status={cloudSyncStatus}
+              pending={cloudPendingWrites}
+              lastConfirmed={cloudLastConfirmed}
+              localPlatforms={userPlatforms.length}
+              localProfiles={userPlatforms.reduce((sum, platform) => sum + (platform.profiles?.length || 0), 0)}
+              serverPlatforms={cloudPlatformCount}
+              serverProfiles={cloudProfileCount}
+              error={cloudSyncError}
+              checking={cloudChecking}
+              onVerify={verifyCloudSync}
+            />
+
             {/* View Selector Tabs */}
             <div role="tablist" className="flex bg-neutral-200/50 dark:bg-white/[0.02] p-1.5 rounded-2xl self-start select-none border border-neutral-200 dark:border-white/5 shadow-sm">
               <button
