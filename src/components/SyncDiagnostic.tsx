@@ -9,6 +9,7 @@ interface SyncDiagnosticProps {
   pending: boolean;
   queuedChanges: number;
   firebasePending: boolean;
+  pendingPlatformDetails: Array<{ name: string; approximateKiB: number; unusuallyLarge: boolean }>;
   onRetry: () => void;
   retrying: boolean;
   retryMessage: string | null;
@@ -77,6 +78,20 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
             <div className="space-y-1 text-amber-600 dark:text-amber-400 text-[11px]">
               {pendingCount > 0 && <p><strong>{pendingCount}</strong> alteração(ões) do aplicativo aguardando envio. Elas ficam guardadas neste navegador.</p>}
               {pendingFromFirebase && <p>O Firebase ainda não confirmou uma gravação feita neste aparelho.</p>}
+              {pendingFromFirebase && props.pendingPlatformDetails.length > 0 && (
+                <div className="space-y-1 rounded-lg border border-amber-500/20 p-2">
+                  <p className="font-semibold">Documentos com gravação pendente:</p>
+                  {props.pendingPlatformDetails.map((platform, index) => (
+                    <p key={index} className="break-words">
+                      {platform.name} · aproximadamente {platform.approximateKiB} KB
+                      {platform.unusuallyLarge ? ' — tamanho elevado; pode impedir o salvamento' : ''}
+                    </p>
+                  ))}
+                </div>
+              )}
+              {pendingFromFirebase && props.pendingPlatformDetails.length === 0 && (
+                <p>A gravação pendente pode estar em outra coleção, como categorias, status ou perfis padrão, não necessariamente nas plataformas.</p>
+              )}
               <p>Ter o mesmo número de contas no servidor não significa que todas as edições foram salvas.</p>
             </div>
           )}
