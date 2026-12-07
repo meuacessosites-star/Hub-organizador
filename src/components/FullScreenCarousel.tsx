@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from 'lucide-react';
 import { SmartImage } from './SmartImage';
@@ -13,6 +13,10 @@ interface FullScreenCarouselProps {
 export const FullScreenCarousel: React.FC<FullScreenCarouselProps> = ({ images, initialIndex, onClose }) => {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const [zoomed, setZoomed] = useState(false);
+
+  useEffect(() => {
+    setCurrentIndex(index => Math.max(0, Math.min(index, images.length - 1)));
+  }, [images.length]);
 
   const next = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -87,7 +91,7 @@ export const FullScreenCarousel: React.FC<FullScreenCarouselProps> = ({ images, 
         </>
       )}
       <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-[140] text-white text-xs font-semibold bg-black/70 rounded-full px-3 py-1.5 pointer-events-none">
-        {currentIndex + 1} / {images.length}{zoomed ? ' · Arraste para ler' : ''}
+        {images.length ? Math.min(currentIndex + 1, images.length) : 0} / {images.length}{zoomed ? ' · Arraste para ler' : ''}
       </div>
     </div>
   );

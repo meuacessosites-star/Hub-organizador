@@ -3,12 +3,12 @@ import { Tag, Category, Platform, Status, Profile, Purchase, ProfilePreset } fro
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { db, auth } from '../firebase';
-import { collection, doc, onSnapshot, setDoc, deleteDoc, getDocsFromServer, runTransaction, enableNetwork, waitForPendingWrites } from 'firebase/firestore';
+import { collection, doc, onSnapshot, setDoc, deleteDoc, getDocsFromServer, enableNetwork, waitForPendingWrites } from 'firebase/firestore';
 import { safeParse, safeSetItem, safeGetItem, safeRemoveItem, orderPurchaseStatuses, syncBundledPurchaseDelivery } from '../lib/utils';
 import { handleFirestoreError, OperationType } from '../utils/firebaseErrors';
 import { applyPlatformMutation, changedFields, type PlatformMutation } from '../lib/platformMutations';
 import { collectPlatformMedia, hydratePlatformMedia, replaceKnownMedia, isMediaDocument, estimateFirestoreBytes, mapMediaStrings } from '../lib/platformMedia';
-import { externalizePlatformImages, resolveCloudMediaReference } from '../lib/platformRepair';
+import { externalizePlatformImages, resolveCloudMediaReference, commitPlatformMutation } from '../lib/platformRepair';
 
 const DEFAULT_TAGS: Tag[] = [
   { id: 'tag-1', name: 'Importante', emoji: '⭐', color: '#f59e0b' },
@@ -621,7 +621,10 @@ export function useStorage() {
             const remote = cloudPlats.find(p => p.id === local.id);
             return !remote ||
               (local.profiles || []).some(profile => !(remote.profiles || []).some(p => p.id === profile.id)) ||
-              (local.purchases || []).some(purchase => !(remote.purchases || []).some(p => p.id === purchase.id));
+              (local.purchases || []).some(purchase => {
+                 const match = (remote.purchases || []).find(p => p.id === purchase.id);
+                 return !match || (purchase.productImages || []).length > (match.productImages || []).length;
+               });
           });
           if (locallyMissing && current.length > 0) {
             const key = `hub_user_${user.uid}_platforms_recovery`;
@@ -898,22 +901,17 @@ export function useStorage() {
         try {
           const initialWrite = pendingPlatformCreatesRef.current.get(op.platformId);
           if (initialWrite) await initialWrite;
+          const currentUser = auth.currentUser;
+          if (!currentUser || currentUser.uid !== uid) break;
+          const token = await currentUser.getIdToken();
           const preparedMutation = await externalizePlatformImages(
-            uid, await auth.currentUser!.getIdToken(),
-            op.mutation, hydratedMediaRef.current
+            uid, token, op.mutation, hydratedMediaRef.current
           );
-          const ref = doc(db, 'users', uid, 'platforms', op.platformId);
-          await runTransaction(db, async transaction => {
-            const snapshot = await transaction.get(ref);
-            if (!snapshot.exists()) throw new Error('A plataforma não existe mais na nuvem.');
-            const remote = { ...(snapshot.data() as Platform), id: op.platformId, ownerId: uid };
-            const merged = applyPlatformMutation(remote, preparedMutation);
-            const clean = sanitizeForFirestore(replaceKnownMedia(merged, hydratedMediaRef.current));
-            if (estimateFirestoreBytes(clean) >= 800 * 1024) {
-              throw new Error('A plataforma ainda está acima do limite seguro; faça o backup e a recuperação primeiro.');
-            }
-            transaction.set(ref, clean);
-          });
+          if (auth.currentUser?.uid !== uid || mutationsUserRef.current !== uid) break;
+          await commitPlatformMutation(uid, token, op.platformId, preparedMutation,
+            merged => sanitizeForFirestore(replaceKnownMedia(merged, hydratedMediaRef.current)));
+          if (auth.currentUser?.uid !== uid || mutationsUserRef.current !== uid ||
+              pendingMutationsRef.current[0]?.operationId !== op.operationId) break;
           pendingMutationsRef.current.shift();
           persistPendingMutations(uid);
           if (!pendingMutationsRef.current.length) setCloudSyncError(null);
@@ -927,7 +925,7 @@ export function useStorage() {
               ? 'O limite de armazenamento ou de gravações foi atingido.'
               : code.includes('unavailable') || code.includes('deadline-exceeded')
                 ? 'O servidor ou a conexão está indisponível.'
-                : 'O servidor não confirmou uma alteração.';
+                : 'O servidor não confirmou uma alteração: ' + (error instanceof Error ? error.message : 'falha desconhecida');
           setCloudSyncError(`${reason} A alteração continua guardada neste dispositivo (${pendingMutationsRef.current.length} pendente(s)).`);
           addToast('Há uma alteração não salva na nuvem. Ela foi preservada para nova tentativa.', 'warning', 6500);
           break;

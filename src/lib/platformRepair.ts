@@ -1,4 +1,5 @@
 import type { Platform } from '../types';
+import { applyPlatformMutation, type PlatformMutation } from './platformMutations';
 import { firebaseConfig, TARGET_DATABASE_ID } from './firebase';
 import {
   estimateFirestoreBytes, mapMediaStrings, mergePlatformsForRepair,
@@ -43,6 +44,7 @@ function decodeValue(value: FirestoreValue): unknown {
 
 async function requestRest<T>(token: string, path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(base + path, {
+    signal: AbortSignal.timeout(25000),
     ...init,
     headers: {
       Authorization: 'Bearer ' + token,
@@ -126,6 +128,95 @@ export function resolveCloudMediaReference(uid: string, token: string, reference
     if (cloudMediaRequests.get(key) === request) cloudMediaRequests.delete(key);
   });
   return request;
+}
+
+/** Commit against the actual server version, not a potentially blocked SDK
+ * cache. A successful PATCH is the server acknowledgment. Never replace an
+ * unrelated record, and retry version conflicts using a fresh server read. */
+export async function commitPlatformMutation(
+  uid: string, token: string, platformId: string, mutation: PlatformMutation,
+  cleanData: (platform: Platform) => Platform
+): Promise<void> {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const remote = await serverPlatformForBackup(uid, token, platformId);
+    if (!remote.updatedAt) throw new Error('Não foi possível confirmar a versão da plataforma.');
+    if (mutation.type === 'purchase.update' && !(remote.platform.purchases || []).some(p => p.id === mutation.id)) {
+      throw new Error('A compra não foi encontrada no servidor; a edição foi preservada.');
+    }
+    const merged = cleanData(applyPlatformMutation(remote.platform, mutation));
+    if (estimateFirestoreBytes(merged) >= 800 * 1024) {
+      throw new Error('A plataforma está acima do limite seguro do Firestore.');
+    }
+    try {
+      await requestRest<RestDocument>(token, pathFor(uid, platformId) +
+        '?currentDocument.updateTime=' + encodeURIComponent(remote.updatedAt),
+        { method: 'PATCH', body: JSON.stringify(dataDocument(merged as unknown as Record<string, unknown>)) });
+      return;
+    } catch (error) {
+      if (attempt === 3 || !/HTTP (409|412):/.test((error as Error).message)) throw error;
+    }
+  }
+}
+
+export type PurchasePhotoDifference = {
+  platformId: string; purchaseId: string; name: string; local: number; remote: number;
+};
+
+/** Compare the actual gallery lists, independently of the SDK cache. */
+export async function comparePurchasePhotos(uid: string, token: string, local: Platform[]): Promise<PurchasePhotoDifference[]> {
+  const differences: PurchasePhotoDifference[] = [];
+  for (const platform of local) {
+    const { platform: remote } = await serverPlatformForBackup(uid, token, platform.id);
+    for (const purchase of platform.purchases || []) {
+      const server = (remote.purchases || []).find(p => p.id === purchase.id);
+      if (!server) continue;
+      const a = (purchase.productImages || []).length;
+      const b = (server.productImages || []).length;
+      if (a !== b) differences.push({ platformId: platform.id, purchaseId: purchase.id, name: purchase.productName, local: a, remote: b });
+    }
+  }
+  return differences;
+}
+
+/** User-confirmed recovery of extra gallery photos on the source device.
+ * Never deletes/replaces remote photos. Uses a fresh read and CAS, and
+ * verifies existing media contents before deduplicating them. */
+export async function recoverMissingPurchasePhotos(uid: string, token: string, local: Platform[]): Promise<number> {
+  let added = 0;
+  for (const platform of local) {
+    for (const purchase of platform.purchases || []) {
+      const localImages = purchase.productImages || [];
+      if (!localImages.length) continue;
+      const { platform: remote, updatedAt } = await serverPlatformForBackup(uid, token, platform.id);
+      const server = (remote.purchases || []).find(p => p.id === purchase.id);
+      if (!server || !updatedAt) continue;
+      const existing = server.productImages || [];
+      if (localImages.length <= existing.length) continue;
+      const decode = (source: string) => source.startsWith('hubimg:')
+        ? resolveCloudMediaReference(uid, token, source) : Promise.resolve(source);
+      const actual = await Promise.all(existing.map(decode));
+      const seen = new Set(actual);
+      const extras: string[] = [];
+      for (const source of localImages) {
+        const image = await decode(source);
+        if (!image || seen.has(image)) continue;
+        if (!/^data:image\/|^https?:\/\//.test(image)) throw new Error('Uma foto local não está disponível para recuperação.');
+        seen.add(image);
+        extras.push(image);
+      }
+      if (!extras.length) continue;
+      const uploaded = await externalizePlatformImages(uid, token, extras, new Map());
+      const merged = applyPlatformMutation(remote, { type: 'purchase.update', id: purchase.id, changes: {
+        productImages: [...existing, ...uploaded]
+      } });
+      if (estimateFirestoreBytes(merged) >= 800 * 1024) throw new Error('Registro acima do limite seguro.');
+      await requestRest<RestDocument>(token, pathFor(uid, platform.id) +
+        '?currentDocument.updateTime=' + encodeURIComponent(updatedAt),
+        { method: 'PATCH', body: JSON.stringify(dataDocument(merged as unknown as Record<string, unknown>)) });
+      added += uploaded.length;
+    }
+  }
+  return added;
 }
 
 /** Sensitive: contains passwords, private notes and pictures; keep offline. */

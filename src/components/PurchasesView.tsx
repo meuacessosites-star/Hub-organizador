@@ -412,7 +412,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     setShowPurchaseBulkDeleteConfirm(false);
   };
 
-  const [fullScreenCarousel, setFullScreenCarousel] = useState<{images: string[]; initialIndex: number} | null>(null);
+  const [fullScreenCarousel, setFullScreenCarousel] = useState<{images: string[]; initialIndex: number; purchaseId?: string; platformId?: string} | null>(null);
 
   const openFullScreen = (images: string[], index: number) => {
     setFullScreenCarousel({ images, initialIndex: index });
@@ -968,7 +968,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                     <CardCarousel 
                       images={purchase.productImages} 
                       productName={purchase.productName} 
-                      onOpenFullScreen={(index) => setFullScreenCarousel({ images: purchase.productImages!, initialIndex: index })} 
+                      onOpenFullScreen={(index) => setFullScreenCarousel({ images: purchase.productImages!, initialIndex: index, purchaseId: purchase.id, platformId: purchase.platformId })} 
                     />
                   )}
 
@@ -1213,7 +1213,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
       <AnimatePresence>
         {fullScreenCarousel && (
           <FullScreenCarousel
-            images={fullScreenCarousel.images}
+            images={fullScreenCarousel.purchaseId ? (allPurchases.find(p => p.id === fullScreenCarousel.purchaseId && p.platformId === fullScreenCarousel.platformId)?.productImages || []) : fullScreenCarousel.images}
             initialIndex={fullScreenCarousel.initialIndex}
             onClose={() => setFullScreenCarousel(null)}
           />

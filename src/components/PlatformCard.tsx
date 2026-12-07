@@ -227,10 +227,10 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
   const [deletingProfileId, setDeletingProfileId] = useState<string | null>(null);
   const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({});
   const [collapsedProfiles, setCollapsedProfiles] = useState<Record<string, boolean>>({});
-  const [fullScreenCarousel, setFullScreenCarousel] = useState<{images: string[]; initialIndex: number} | null>(null);
+  const [fullScreenCarousel, setFullScreenCarousel] = useState<{images: string[]; initialIndex: number; purchaseId?: string} | null>(null);
 
-  const openFullScreen = (images: string[], index: number) => {
-    setFullScreenCarousel({ images, initialIndex: index });
+  const openFullScreen = (images: string[], index: number, purchaseId?: string) => {
+    setFullScreenCarousel({ images, initialIndex: index, purchaseId });
   };
 
   const isAllCollapsed = platform.profiles.length > 0 && platform.profiles.every((p) => collapsedProfiles[p.id]);
@@ -1036,7 +1036,7 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
                                 className="w-11 h-11 rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-800 shrink-0 bg-white dark:bg-neutral-900 flex items-center justify-center relative cursor-pointer"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  openFullScreen(purchase.productImages!, 0);
+                                  openFullScreen(purchase.productImages!, 0, purchase.id);
                                 }}
                               >
                                 <SmartImage
@@ -1129,7 +1129,7 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
                                       key={`p-img-strip-${purchase.id}-${idx}`} 
                                       onClick={(e) => {
                                         e.stopPropagation();
-                                        openFullScreen(purchase.productImages!, idx + 1);
+                                        openFullScreen(purchase.productImages!, idx + 1, purchase.id);
                                       }}
                                       className="w-5 h-5 rounded border border-neutral-200 dark:border-neutral-800 overflow-hidden bg-white dark:bg-neutral-900 shrink-0 cursor-pointer hover:opacity-85 transition-opacity"
                                       title="Ver em tela cheia"
@@ -1326,7 +1326,7 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
                 {/* FullScreen Carousel */}
                 {fullScreenCarousel && (
                   <FullScreenCarousel
-                    images={fullScreenCarousel.images}
+                    images={fullScreenCarousel.purchaseId ? (platform.purchases.find(p => p.id === fullScreenCarousel.purchaseId)?.productImages || []) : fullScreenCarousel.images}
                     initialIndex={fullScreenCarousel.initialIndex}
                     onClose={() => setFullScreenCarousel(null)}
                   />
