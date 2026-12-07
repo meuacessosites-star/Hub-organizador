@@ -165,6 +165,8 @@ export function useStorage() {
   const [platforms, setPlatforms] = useState<Platform[]>([]);
   const [cloudSyncStatus, setCloudSyncStatus] = useState<'checking' | 'online' | 'cache' | 'error'>('checking');
   const [cloudPendingWrites, setCloudPendingWrites] = useState(false);
+  const [queuedMutationCount, setQueuedMutationCount] = useState(0);
+  const [firebasePendingWrites, setFirebasePendingWrites] = useState(false);
   const [cloudLastConfirmed, setCloudLastConfirmed] = useState<string | null>(null);
   const [cloudProfileCount, setCloudProfileCount] = useState<number | null>(null);
   const [cloudPlatformCount, setCloudPlatformCount] = useState<number | null>(null);
@@ -252,6 +254,7 @@ export function useStorage() {
   // Changes made offline are retained as small operations rather than
   // overwriting an entire platform when the connection comes back.
   const mutationFlushRunningRef = useRef(false);
+  const firebasePendingRef = useRef(false);
   const mutationsUserRef = useRef('');
   const pendingMutationsRef = useRef<Array<{ operationId: string; platformId: string; mutation: PlatformMutation }>>([]);
 
@@ -265,8 +268,15 @@ export function useStorage() {
     return pendingMutationsRef.current;
   };
   const persistPendingMutations = (uid: string) => {
-    safeSetItem(`hub_user_${uid}_pending_platform_mutations`, JSON.stringify(pendingMutationsRef.current));
-    setCloudPendingWrites(pendingMutationsRef.current.length > 0);
+    const saved = safeSetItem(`hub_user_${uid}_pending_platform_mutations`, JSON.stringify(pendingMutationsRef.current));
+    const count = pendingMutationsRef.current.length;
+    setQueuedMutationCount(count);
+    setCloudPendingWrites(firebasePendingRef.current || count > 0);
+    if (!saved) {
+      setCloudSyncStatus('error');
+      setCloudSyncError('O navegador não conseguiu armazenar a fila de alterações. Faça um backup antes de fechar a página.');
+      addToast('Não foi possível guardar uma alteração pendente. Confira o espaço de armazenamento.', 'error', 7000);
+    }
   };
   const statusesRef = useRef<Status[]>(DEFAULT_STATUSES);
   const profilePresetsRef = useRef<ProfilePreset[]>(DEFAULT_PROFILE_PRESETS);
@@ -287,6 +297,10 @@ export function useStorage() {
       console.log('useStorage: Logged out, resetting states to avoid data leakage');
       isStorageInitializedRef.current = false;
       setCloudSyncStatus('checking');
+      setQueuedMutationCount(0);
+      setFirebasePendingWrites(false);
+      firebasePendingRef.current = false;
+      setCloudPendingWrites(false);
       setCloudLastConfirmed(null);
       setCloudProfileCount(null);
       setCloudPlatformCount(null);
@@ -515,16 +529,15 @@ export function useStorage() {
 
         // Include locally queued transactions (Firestore metadata covers only
         // native pending writes, not transactions awaiting connectivity).
-        const pendingOperations = safeParse<Array<{ platformId: string; mutation: PlatformMutation }>>(
-          safeGetItem(`hub_user_${user.uid}_pending_platform_mutations`), []
-        );
+        const pendingOperations = getPendingMutations(user.uid);
+        firebasePendingRef.current = snap.metadata.hasPendingWrites;
+        setFirebasePendingWrites(snap.metadata.hasPendingWrites);
+        setQueuedMutationCount(pendingOperations.length);
         setCloudPendingWrites(snap.metadata.hasPendingWrites || pendingOperations.length > 0);
-        setCloudSyncStatus(
-          snap.metadata.fromCache ? 'cache' : 'online'
-        );
+        setCloudSyncStatus(snap.metadata.fromCache ? 'cache' : 'online');
         if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) {
           setCloudLastConfirmed(new Date().toISOString());
-          setCloudSyncError(null);
+          if (pendingOperations.length === 0) setCloudSyncError(null);
           setCloudPlatformCount(snap.size);
           setCloudProfileCount(snap.docs.reduce((total, entry) => total + ((entry.data() as Platform).profiles || []).length, 0));
         }
@@ -798,29 +811,54 @@ export function useStorage() {
           });
           pendingMutationsRef.current.shift();
           persistPendingMutations(uid);
-          setCloudSyncError(null);
+          if (!pendingMutationsRef.current.length) setCloudSyncError(null);
         } catch (error) {
           console.error('[Synchronizer] Operation remains in local queue:', error);
           setCloudSyncStatus('error');
-          setCloudSyncError('Há alterações aguardando sincronização. Não limpe os dados deste dispositivo.');
-          addToast('Uma alteração ainda não foi salva na nuvem. Ela foi preservada neste dispositivo para nova tentativa.', 'warning', 6500);
+          const code = (error as { code?: string })?.code || '';
+          const reason = code.includes('permission-denied')
+            ? 'O servidor recusou a permissão para salvar.'
+            : code.includes('resource-exhausted')
+              ? 'O limite de armazenamento ou de gravações foi atingido.'
+              : code.includes('unavailable') || code.includes('deadline-exceeded')
+                ? 'O servidor ou a conexão está indisponível.'
+                : 'O servidor não confirmou uma alteração.';
+          setCloudSyncError(`${reason} A alteração continua guardada neste dispositivo (${pendingMutationsRef.current.length} pendente(s)).`);
+          addToast('Há uma alteração não salva na nuvem. Ela foi preservada para nova tentativa.', 'warning', 6500);
           break;
         }
       }
     } finally {
       mutationFlushRunningRef.current = false;
-      setCloudPendingWrites(pendingMutationsRef.current.length > 0);
+      const remaining = pendingMutationsRef.current.length;
+      setQueuedMutationCount(remaining);
+      setCloudPendingWrites(firebasePendingRef.current || remaining > 0);
+      if (remaining === 0 && !firebasePendingRef.current) {
+        setCloudSyncStatus('online');
+      }
     }
   }, [user?.uid, isGuest, isDemoActive, sanitizeForFirestore, addToast]);
 
   useEffect(() => {
     if (!user || isGuest || isDemoActive) return;
     getPendingMutations(user.uid);
-    setCloudPendingWrites(pendingMutationsRef.current.length > 0);
+    setQueuedMutationCount(pendingMutationsRef.current.length);
+    setCloudPendingWrites(firebasePendingRef.current || pendingMutationsRef.current.length > 0);
     void flushPendingPlatformMutations();
-    const onOnline = () => { void flushPendingPlatformMutations(); };
-    window.addEventListener('online', onOnline);
-    return () => window.removeEventListener('online', onOnline);
+    const retryIfQueued = () => {
+      if (getPendingMutations(user.uid).length > 0) void flushPendingPlatformMutations();
+    };
+    const onVisibility = () => { if (document.visibilityState === 'visible') retryIfQueued(); };
+    window.addEventListener('online', retryIfQueued);
+    window.addEventListener('focus', retryIfQueued);
+    document.addEventListener('visibilitychange', onVisibility);
+    const interval = window.setInterval(retryIfQueued, 30000);
+    return () => {
+      window.removeEventListener('online', retryIfQueued);
+      window.removeEventListener('focus', retryIfQueued);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(interval);
+    };
   }, [user?.uid, isGuest, isDemoActive, flushPendingPlatformMutations]);
 
   const fbMutatePlatform = useCallback((
@@ -1409,6 +1447,20 @@ export function useStorage() {
     }
   }, [user, isGuest, fbDelete]);
 
+  // An explicit retry: queued operations are replayed against the latest
+  // server document. Nothing is discarded even if the attempt fails.
+  const retryCloudSync = useCallback(async () => {
+    if (!user || isGuest || isDemoActive) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      addToast('Sem internet. Suas alterações estão guardadas neste aparelho.', 'warning', 5000);
+      return;
+    }
+    await flushPendingPlatformMutations();
+    if (pendingMutationsRef.current.length === 0 && !firebasePendingRef.current) {
+      addToast('Nenhuma alteração pendente neste aparelho.', 'success', 3500);
+    }
+  }, [user?.uid, isGuest, isDemoActive, flushPendingPlatformMutations, addToast]);
+
   // Confirma os dados diretamente no servidor, sem usar cache e sem
   // sobrescrever/mesclar informações de nenhum dispositivo.
   const verifyCloudSync = useCallback(async () => {
@@ -1425,12 +1477,15 @@ export function useStorage() {
       // This is a direct server read; queued local changes may still be awaiting
       // commit. Do not claim that pending writes have been acknowledged here.
       setCloudSyncStatus('online');
-      setCloudSyncError(null);
+      const queued = getPendingMutations(user.uid).length;
+      setQueuedMutationCount(queued);
+      setCloudPendingWrites(firebasePendingRef.current || queued > 0);
+      if (!queued) setCloudSyncError(null);
       const localProfileCount = local.reduce((sum, p) => sum + (p.profiles || []).length, 0);
       if (local.length !== remote.length || localProfileCount !== cloudProfiles) {
         addToast('Contagem local diferente da nuvem. Os dados do servidor foram consultados sem sobrescrever nada.', 'warning', 6500);
       } else {
-        addToast('Consulta ao servidor concluída. Confira as contagens nos dois dispositivos.', 'success', 3500);
+        addToast('Consulta ao servidor concluída. As contagens coincidem, mas isso não confirma todas as gravações pendentes.', 'success', 4500);
       }
     } catch (error) {
       console.error('Falha ao consultar contagem remota:', error);
@@ -1454,6 +1509,7 @@ export function useStorage() {
     isDemoActive, setDemoActive,
     cloudSyncStatus, cloudPendingWrites, cloudLastConfirmed, cloudProfileCount,
     cloudPlatformCount, cloudSyncError, cloudChecking, verifyCloudSync,
+    queuedMutationCount, firebasePendingWrites, retryCloudSync,
   }), [
     tags, addTag, updateTag, deleteTag,
     categories, addCategory, updateCategory, deleteCategory, saveCategories,
@@ -1466,6 +1522,7 @@ export function useStorage() {
     clearAllData,
     isDemoActive, setDemoActive,
     cloudSyncStatus, cloudPendingWrites, cloudLastConfirmed, cloudProfileCount,
-    cloudPlatformCount, cloudSyncError, cloudChecking, verifyCloudSync
+    cloudPlatformCount, cloudSyncError, cloudChecking, verifyCloudSync,
+    queuedMutationCount, firebasePendingWrites, retryCloudSync
   ]);
 }
