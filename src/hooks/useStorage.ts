@@ -167,6 +167,10 @@ export function useStorage() {
   const [cloudPendingWrites, setCloudPendingWrites] = useState(false);
   const [queuedMutationCount, setQueuedMutationCount] = useState(0);
   const [firebasePendingWrites, setFirebasePendingWrites] = useState(false);
+  // Only descriptive metadata. Never expose credentials or images in logs.
+  const [pendingPlatformDetails, setPendingPlatformDetails] = useState<Array<{
+    name: string; approximateKiB: number; unusuallyLarge: boolean;
+  }>>([]);
   const [cloudLastConfirmed, setCloudLastConfirmed] = useState<string | null>(null);
   const [cloudProfileCount, setCloudProfileCount] = useState<number | null>(null);
   const [cloudPlatformCount, setCloudPlatformCount] = useState<number | null>(null);
@@ -302,6 +306,7 @@ export function useStorage() {
       setCloudSyncStatus('checking');
       setQueuedMutationCount(0);
       setFirebasePendingWrites(false);
+      setPendingPlatformDetails([]);
       firebasePendingRef.current = false;
       setCloudPendingWrites(false);
       setCloudLastConfirmed(null);
@@ -538,6 +543,21 @@ export function useStorage() {
         const pendingOperations = getPendingMutations(user.uid);
         firebasePendingRef.current = snap.metadata.hasPendingWrites;
         setFirebasePendingWrites(snap.metadata.hasPendingWrites);
+        // Firebase metadata identifies which platform document is pending.
+        // A platform contains photos from multiple purchases, so an
+        // oversized document may be one cause of an unacknowledged write.
+        setPendingPlatformDetails(snap.docs
+          .filter(document => document.metadata.hasPendingWrites)
+          .map(document => {
+            const data = document.data() as Platform;
+            const approximateBytes = new TextEncoder().encode(JSON.stringify(data)).length;
+            return {
+              name: data.name || 'Plataforma sem nome',
+              approximateKiB: Math.round(approximateBytes / 1024),
+              unusuallyLarge: approximateBytes >= 800 * 1024
+            };
+          })
+        );
         setQueuedMutationCount(pendingOperations.length);
         setCloudPendingWrites(snap.metadata.hasPendingWrites || pendingOperations.length > 0);
         setCloudSyncStatus(snap.metadata.fromCache ? 'cache' : 'online');
@@ -1609,7 +1629,7 @@ export function useStorage() {
     isDemoActive, setDemoActive,
     cloudSyncStatus, cloudPendingWrites, cloudLastConfirmed, cloudProfileCount,
     cloudPlatformCount, cloudSyncError, cloudChecking, verifyCloudSync,
-    queuedMutationCount, firebasePendingWrites, retryCloudSync, cloudRetrying, cloudRetryMessage,
+    queuedMutationCount, firebasePendingWrites, pendingPlatformDetails, retryCloudSync, cloudRetrying, cloudRetryMessage,
   }), [
     tags, addTag, updateTag, deleteTag,
     categories, addCategory, updateCategory, deleteCategory, saveCategories,
@@ -1623,6 +1643,6 @@ export function useStorage() {
     isDemoActive, setDemoActive,
     cloudSyncStatus, cloudPendingWrites, cloudLastConfirmed, cloudProfileCount,
     cloudPlatformCount, cloudSyncError, cloudChecking, verifyCloudSync,
-    queuedMutationCount, firebasePendingWrites, retryCloudSync, cloudRetrying, cloudRetryMessage
+    queuedMutationCount, firebasePendingWrites, pendingPlatformDetails, retryCloudSync, cloudRetrying, cloudRetryMessage
   ]);
 }
