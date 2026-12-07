@@ -72,7 +72,7 @@ export function BundleItemStatusPicker({
                 <div className="p-3 rounded-xl border border-emerald-500/25 bg-emerald-500/10">
                   <p className="text-sm font-bold text-emerald-700 dark:text-emerald-300">Você recebeu este item?</p>
                   <p className="text-xs text-neutral-600 dark:text-neutral-300 mt-1">
-                    Confirme apenas se ele realmente chegou. Isso não marca a compra inteira como entregue.
+                    Confirme apenas se ele realmente chegou. Se todos os itens do conjunto estiverem entregues, a compra inteira também será marcada automaticamente.
                   </p>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -87,7 +87,7 @@ export function BundleItemStatusPicker({
             ) : (
               <>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-3 mb-3">
-                  Se marcou como entregue por engano, selecione a etapa correta. O status da compra inteira não será alterado.
+                  Se marcou como entregue por engano, selecione a etapa correta. Em compras em conjunto, o status geral será atualizado quando todos os itens estiverem entregues.
                 </p>
                 <div className="grid grid-cols-1 gap-2">
                   {ordered.map(status => (
