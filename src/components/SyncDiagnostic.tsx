@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { auth } from '../firebase';
+import { SAFE_FIRESTORE_RECONNECT_KEY, firestoreUsingSafeMemoryCache } from '../lib/firebase';
 import type { Platform } from '../types';
 import { makeRecoveryBackup, serverPlatformForBackup, repairOversizedPlatform, inspectCloudRecords } from '../lib/platformRepair';
 import { CheckCircle2, Cloud, CloudOff, RefreshCw, ChevronDown, ChevronUp, AlertTriangle } from 'lucide-react';
@@ -37,6 +38,90 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
   const [repairMessage, setRepairMessage] = useState<string | null>(null);
   const [independentChecking, setIndependentChecking] = useState(false);
   const [independentReport, setIndependentReport] = useState<string | null>(null);
+  const [safeReconnectPrepared, setSafeReconnectPrepared] = useState(false);
+  const [safeReconnectConfirmed, setSafeReconnectConfirmed] = useState(false);
+  const [safeReconnectBusy, setSafeReconnectBusy] = useState(false);
+  const [safeReconnectMessage, setSafeReconnectMessage] = useState<string | null>(null);
+  const [safeReconnectBlocked, setSafeReconnectBlocked] = useState(false);
+
+  // Retain the old IndexedDB pending write for later forensic recovery. The
+  // new memory-backed Firestore client is strictly opt-in after downloading
+  // copies of ALL visible platforms, from the device and from the server.
+  const prepareSafeReconnect = async () => {
+    const currentUser = auth.currentUser;
+    if (!currentUser || props.isGuest || currentUser.uid !== props.uid || safeReconnectBusy) return;
+    setSafeReconnectBusy(true);
+    setSafeReconnectPrepared(false);
+    setSafeReconnectConfirmed(false);
+    setSafeReconnectBlocked(false);
+    setSafeReconnectMessage('Comparando plataformas e preparando backup privado…');
+    try {
+      const token = await currentUser.getIdToken();
+      const server = [];
+      const differences: string[] = [];
+      for (const local of props.localPlatformData) {
+        const remote = (await serverPlatformForBackup(props.uid, token, local.id)).platform;
+        server.push(remote);
+        const ids = (entries: Array<{ id: string }>) => entries.map(x => x.id).sort().join('|');
+        if (ids(local.profiles || []) !== ids(remote.profiles || []) ||
+            ids(local.purchases || []) !== ids(remote.purchases || [])) {
+          differences.push(local.name);
+        }
+      }
+      const backup = new Blob([JSON.stringify({
+        version: 'hub-organizador-full-sync-backup-v1',
+        userId: props.uid,
+        createdAt: new Date().toISOString(),
+        private: 'Contém senhas, contas e fotos. Guarde com segurança.',
+        localPlatforms: props.localPlatformData,
+        confirmedServerPlatforms: server
+      }, null, 2)], { type: 'application/json;charset=utf-8' });
+      // A blob backup can be large; never use a base64 URL or remote upload.
+      const url = URL.createObjectURL(backup);
+      try {
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = 'backup-privado-sincronizacao-' + new Date().toISOString().slice(0,10) + '.json';
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      } finally {
+        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      }
+      const pendingQueueCount = props.queuedChanges;
+      if (differences.length || pendingQueueCount > 0) {
+        setSafeReconnectBlocked(true);
+        setSafeReconnectMessage(
+          'Backup disponibilizado, mas existem ' +
+          (differences.length ? 'diferenças nos identificadores de contas/compras em ' + differences.join(', ') + '. ' : '') +
+          (pendingQueueCount ? pendingQueueCount + ' operação(ões) locais ainda não enviada(s). ' : '') +
+          'A reconexão foi bloqueada para evitar que dados locais sejam esquecidos. Não limpe o navegador.'
+        );
+      } else {
+        setSafeReconnectPrepared(true);
+        setSafeReconnectMessage('Backup de ' + props.localPlatformData.length +
+          ' plataforma(s) preparado (' + Math.round(backup.size / 1024) + ' KB). ' +
+          'Verifique o arquivo na pasta Downloads. A reconexão conserva o cache antigo, mas ' +
+          'não transfere alterações antigas pendentes do Firebase para a nova sessão.');
+      }
+    } catch (error) {
+      setSafeReconnectBlocked(true);
+      setSafeReconnectMessage('Não foi possível validar ou preparar backup: ' +
+        (error as Error).message + '. Nada foi modificado.');
+    } finally {
+      setSafeReconnectBusy(false);
+    }
+  };
+
+  const activateSafeReconnect = () => {
+    if (!safeReconnectPrepared || !safeReconnectConfirmed || safeReconnectBusy || safeReconnectBlocked) return;
+    try {
+      localStorage.setItem(SAFE_FIRESTORE_RECONNECT_KEY, '1');
+      window.location.reload();
+    } catch {
+      setSafeReconnectMessage('O navegador impediu ativar a reconexão. Nenhum dado foi apagado.');
+    }
+  };
   const checkFreshServerData = async () => {
     const currentUser = auth.currentUser;
     if (!currentUser || props.isGuest || currentUser.uid !== props.uid || independentChecking) return;
@@ -212,6 +297,42 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
               {repairMessage && <p role="status" aria-live="polite" className="rounded-lg border border-indigo-500/20 p-2 text-indigo-600 dark:text-indigo-300 break-words">{repairMessage}</p>}
               <button type="button" className="text-neutral-500 underline"
                 onClick={() => setRepairPlatformId(null)} disabled={repairInProgress}>Fechar recuperação</button>
+            </div>
+          )}
+          {pendingFromFirebase && props.pendingPlatformDetails.some(x => x.unusuallyLarge) && (
+            <div className="space-y-2 border border-amber-500/30 rounded-xl p-3 text-[11px]">
+              <p className="font-bold text-neutral-800 dark:text-neutral-100">
+                {firestoreUsingSafeMemoryCache ? 'Conexão segura em memória ativa' : 'Recuperação de conexão antiga'}
+              </p>
+              <p className="text-neutral-600 dark:text-neutral-300">
+                O servidor já pode ter sido reparado, mas uma gravação acima do limite ainda ficou no cache antigo deste aparelho.
+                A opção abaixo cria um backup das duas versões e só permite uma nova conexão se os IDs de contas e compras
+                coincidirem. Não apaga o IndexedDB e não desconecta a conta.
+              </p>
+              {!firestoreUsingSafeMemoryCache && (
+                <>
+                  <button type="button" onClick={prepareSafeReconnect} disabled={safeReconnectBusy}
+                    className="rounded-lg border border-amber-500/40 px-3 py-2 font-semibold text-amber-600 dark:text-amber-400 disabled:opacity-50">
+                    {safeReconnectBusy ? 'Preparando e conferindo…' : 'Preparar backup e reconexão segura'}
+                  </button>
+                  {safeReconnectPrepared && (
+                    <>
+                      <label className="flex gap-2 items-start">
+                        <input type="checkbox" className="mt-0.5" checked={safeReconnectConfirmed}
+                          onChange={e => setSafeReconnectConfirmed(e.target.checked)}/>
+                        Confirmei que o arquivo de backup foi realmente salvo. Entendo que a gravação antiga continuará
+                        preservada neste navegador, mas não será reexecutada na nova conexão.
+                      </label>
+                      <button type="button" onClick={activateSafeReconnect}
+                        disabled={!safeReconnectConfirmed}
+                        className="rounded-lg bg-amber-600 px-3 py-2 font-bold text-white disabled:opacity-40">
+                        Ativar reconexão segura
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
+              {safeReconnectMessage && <p role="status" className="break-words rounded-lg p-2 border border-amber-500/20">{safeReconnectMessage}</p>}
             </div>
           )}
           {props.retryMessage && <p role="status" aria-live="polite" className="rounded-lg bg-indigo-500/5 border border-indigo-500/20 p-2 text-[11px] leading-relaxed text-indigo-600 dark:text-indigo-300">{props.retryMessage}</p>}
