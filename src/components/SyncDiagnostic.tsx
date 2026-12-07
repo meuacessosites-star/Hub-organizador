@@ -1,0 +1,86 @@
+import { useState } from 'react';
+import { CheckCircle2, Cloud, CloudOff, RefreshCw, ChevronDown, ChevronUp, AlertTriangle } from 'lucide-react';
+
+interface SyncDiagnosticProps {
+  accountEmail: string;
+  uid: string;
+  isGuest: boolean;
+  status: 'checking' | 'online' | 'cache' | 'error';
+  pending: boolean;
+  lastConfirmed: string | null;
+  localPlatforms: number;
+  localProfiles: number;
+  serverPlatforms: number | null;
+  serverProfiles: number | null;
+  error: string | null;
+  checking: boolean;
+  onVerify: () => void;
+}
+
+/** Read-only status. Never automatically imports or overwrites data. */
+export function SyncDiagnostic(props: SyncDiagnosticProps) {
+  const [expanded, setExpanded] = useState(false);
+  const mismatch = props.serverProfiles !== null && (
+    props.serverProfiles !== props.localProfiles || props.serverPlatforms !== props.localPlatforms
+  );
+  const recoveryExists = (() => {
+    try { return !!localStorage.getItem(`hub_user_${props.uid}_platforms_recovery`); }
+    catch { return false; }
+  })();
+  const label = props.isGuest
+    ? 'Apenas neste dispositivo'
+    : props.status === 'online' && !props.pending ? 'Servidor conectado'
+    : props.status === 'online' ? 'Alterações pendentes'
+    : props.status === 'checking' ? 'Verificando conexão'
+    : props.status === 'cache' ? 'Exibindo dados locais'
+    : 'Falha de sincronização';
+  const Icon = props.isGuest || props.status === 'error' || props.status === 'cache'
+    ? CloudOff : props.status === 'online' && !props.pending ? CheckCircle2 : Cloud;
+
+  return (
+    <section className="max-w-full min-w-0 -mt-8 rounded-xl border border-neutral-200/70 dark:border-white/10 bg-white/70 dark:bg-white/[0.025] px-3 py-2.5 text-xs">
+      <div className="flex items-center justify-between gap-3 min-w-0">
+        <div className="min-w-0 flex items-center gap-2">
+          <Icon className={`w-4 h-4 shrink-0 ${props.status === 'online' && !props.pending ? 'text-emerald-500' : 'text-amber-500'}`}/>
+          <div className="min-w-0">
+            <span className="block font-semibold text-neutral-700 dark:text-neutral-200">{label}</span>
+            {(mismatch || recoveryExists) && <span className="block text-[10px] text-amber-600 dark:text-amber-400">
+              {mismatch ? 'Contagem diferente da nuvem' : 'Cópia local preservada'}
+            </span>}
+          </div>
+        </div>
+        <button type="button" onClick={() => setExpanded(x => !x)} aria-expanded={expanded}
+          className="shrink-0 flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+          Sincronização {expanded ? <ChevronUp className="w-3.5 h-3.5"/> : <ChevronDown className="w-3.5 h-3.5"/>}
+        </button>
+      </div>
+
+      {expanded && (
+        <div className="mt-3 border-t border-neutral-200 dark:border-white/10 pt-3 space-y-2">
+          <p className="text-[11px] text-neutral-500 dark:text-neutral-400">Confira este painel no computador e no celular para comparar a mesma conta e os dados da nuvem.</p>
+          <div className="grid sm:grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+            <div className="min-w-0"><span className="text-neutral-500">Conta conectada: </span><strong className="break-all font-semibold">{props.isGuest ? 'Visitante' : (props.accountEmail || 'Sem e-mail')}</strong></div>
+            <div className="min-w-0"><span className="text-neutral-500">Identificador da conta: </span><span className="font-mono break-all">{props.uid ? props.uid.slice(0, 5) + '…' + props.uid.slice(-5) : '—'}</span></div>
+            <div><span className="text-neutral-500">Neste dispositivo: </span>{props.localPlatforms} plataformas · {props.localProfiles} contas</div>
+            <div><span className="text-neutral-500">No servidor: </span>{props.serverPlatforms ?? '—'} plataformas · {props.serverProfiles ?? '—'} contas</div>
+            <div className="sm:col-span-2"><span className="text-neutral-500">Última confirmação: </span>{props.lastConfirmed ? new Date(props.lastConfirmed).toLocaleString('pt-BR') : 'Ainda não confirmada'}</div>
+          </div>
+          {props.pending && <p className="text-amber-600 dark:text-amber-400">Existem alterações locais ainda pendentes de confirmação pelo servidor.</p>}
+          {props.error && <p className="text-rose-600 dark:text-rose-400">{props.error}</p>}
+          {recoveryExists && (
+            <p className="flex gap-1.5 text-amber-600 dark:text-amber-400">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0"/>
+              Foi preservada uma cópia local de dados divergentes. Não limpe os dados deste navegador até conferir a recuperação.
+            </p>
+          )}
+          <button type="button" onClick={props.onVerify} disabled={props.isGuest || props.checking}
+            className="inline-flex items-center gap-2 rounded-lg border border-indigo-500/30 text-indigo-600 dark:text-indigo-400 font-semibold px-3 py-2 disabled:opacity-50">
+            <RefreshCw className={`w-3.5 h-3.5 ${props.checking ? 'animate-spin' : ''}`}/>
+            {props.checking ? 'Consultando servidor…' : 'Conferir dados da nuvem'}
+          </button>
+          <p className="text-[10px] text-neutral-500">Esta verificação é somente leitura: não adiciona, apaga nem substitui registros.</p>
+        </div>
+      )}
+    </section>
+  );
+}
