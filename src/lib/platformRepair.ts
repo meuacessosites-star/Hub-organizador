@@ -1,0 +1,160 @@
+import type { Platform } from '../types';
+import { firebaseConfig, TARGET_DATABASE_ID } from './firebase';
+import {
+  estimateFirestoreBytes, mapMediaStrings, mergePlatformsForRepair,
+  splitMediaDataUrl, type MediaPartDocument
+} from './platformMedia';
+
+type FirestoreValue = Record<string, any>;
+type RestDocument = { name: string; fields: Record<string, FirestoreValue>; updateTime?: string };
+
+const base = 'https://firestore.googleapis.com/v1/projects/' +
+  encodeURIComponent(firebaseConfig.projectId) + '/databases/' +
+  encodeURIComponent(TARGET_DATABASE_ID) + '/documents';
+
+function encodeValue(value: unknown): FirestoreValue {
+  if (value === null || value === undefined) return { nullValue: null };
+  if (typeof value === 'string') return { stringValue: value };
+  if (typeof value === 'boolean') return { booleanValue: value };
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new Error('Número inválido no registro.');
+    return Number.isSafeInteger(value) ? { integerValue: String(value) } : { doubleValue: value };
+  }
+  if (Array.isArray(value)) return { arrayValue: { values: value.map(encodeValue) } };
+  if (typeof value === 'object') return {
+    mapValue: { fields: Object.fromEntries(Object.entries(value as Record<string, unknown>)
+      .filter(([, item]) => item !== undefined)
+      .map(([key, item]) => [key, encodeValue(item)])) }
+  };
+  throw new Error('Tipo de dado não suportado no registro.');
+}
+
+function decodeValue(value: FirestoreValue): unknown {
+  if ('stringValue' in value) return value.stringValue;
+  if ('integerValue' in value) return Number(value.integerValue);
+  if ('doubleValue' in value) return value.doubleValue;
+  if ('booleanValue' in value) return value.booleanValue;
+  if ('nullValue' in value) return null;
+  if ('arrayValue' in value) return (value.arrayValue.values || []).map(decodeValue);
+  if ('mapValue' in value) return Object.fromEntries(Object.entries(value.mapValue.fields || {})
+    .map(([key, item]) => [key, decodeValue(item)]));
+  return null;
+}
+
+async function requestRest<T>(token: string, path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(base + path, {
+    ...init,
+    headers: {
+      Authorization: 'Bearer ' + token,
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.headers || {})
+    }
+  });
+  if (!response.ok) throw new Error(
+    'Firestore HTTP ' + response.status + ': ' +
+    (response.status === 403 ? 'sem permissão' :
+      response.status === 404 ? 'registro não encontrado no servidor' :
+      response.status === 409 || response.status === 412 ? 'o registro mudou em outro aparelho' :
+      'não foi possível concluir a operação')
+  );
+  return await response.json() as T;
+}
+
+function pathFor(uid: string, id: string): string {
+  return '/users/' + encodeURIComponent(uid) + '/platforms/' + encodeURIComponent(id);
+}
+
+function dataDocument(data: Record<string, unknown>): { fields: Record<string, FirestoreValue> } {
+  return { fields: Object.fromEntries(Object.entries(data)
+    .filter(([, value]) => value !== undefined)
+    .map(([key, value]) => [key, encodeValue(value)])) };
+}
+
+export async function serverPlatformForBackup(
+  uid: string, token: string, platformId: string
+): Promise<{ platform: Platform; updatedAt: string | undefined }> {
+  const document = await requestRest<RestDocument>(token, pathFor(uid, platformId));
+  const data = Object.fromEntries(Object.entries(document.fields || {})
+    .map(([key, value]) => [key, decodeValue(value)]));
+  return {
+    platform: { ...(data as unknown as Platform), id: platformId },
+    updatedAt: document.updateTime
+  };
+}
+
+/** Sensitive: contains passwords, private notes and pictures; keep offline. */
+export function makeRecoveryBackup(local: Platform, remote: Platform | null): Blob {
+  return new Blob([JSON.stringify({
+    version: 'hub-organizador-recovery-v1',
+    exportedAt: new Date().toISOString(),
+    warning: 'Arquivo privado: contém senhas, fotos, e-mails e compras. Não compartilhe.',
+    localPlatform: local,
+    serverPlatform: remote
+  }, null, 2)], { type: 'application/json;charset=utf-8' });
+}
+
+export interface RepairResult {
+  numberOfMediaParts: number;
+  platformSizeKiB: number;
+  profiles: number;
+  purchases: number;
+}
+
+/**
+ * Explicit opt-in only, after exporting both copies.
+ * Uses authenticated REST outside Firestore's stuck offline SDK write queue.
+ * No local cache is cleared. Media parts commit before main document changes.
+ */
+export async function repairOversizedPlatform(
+  uid: string, token: string, local: Platform,
+  onProgress: (message: string) => void
+): Promise<RepairResult> {
+  onProgress('Consultando a versão atual do servidor…');
+  const remote = await serverPlatformForBackup(uid, token, local.id);
+  if (!remote.updatedAt) throw new Error('Não foi possível validar a versão do servidor.');
+  const merged = mergePlatformsForRepair(remote.platform, local);
+  const pieces: MediaPartDocument[] = [];
+  const known = new Map<string, string>();
+  const trimmed = mapMediaStrings(merged, source => {
+    if (!source.startsWith('data:image/')) return source;
+    const existing = known.get(source);
+    if (existing) return existing;
+    const result = splitMediaDataUrl(source, uid);
+    pieces.push(...result.documents);
+    known.set(source, result.ref);
+    return result.ref;
+  });
+  const size = estimateFirestoreBytes(trimmed);
+  if (size >= 800 * 1024) {
+    throw new Error('Após separar as fotos, este registro ainda é grande. Nenhum dado foi removido; é necessário dividir também as compras.');
+  }
+  if (!pieces.length) {
+    throw new Error('Não há imagens incorporadas para separar. Nenhum registro foi alterado.');
+  }
+
+  onProgress('Enviando ' + pieces.length + ' parte(s) de fotos sem perda de qualidade…');
+  for (let index = 0; index < pieces.length; index++) {
+    const part = pieces[index];
+    await requestRest<RestDocument>(token,
+      pathFor(uid, part.id) + '?currentDocument.exists=false',
+      { method: 'PATCH', body: JSON.stringify(dataDocument(part as unknown as Record<string, unknown>)) });
+    if (index % 4 === 0 || index === pieces.length - 1) {
+      onProgress('Fotos: ' + (index + 1) + '/' + pieces.length + ' partes confirmadas no servidor…');
+    }
+  }
+  onProgress('Atualizando plataforma com proteção contra conflitos…');
+  await requestRest<RestDocument>(token,
+    pathFor(uid, local.id) + '?currentDocument.updateTime=' + encodeURIComponent(remote.updatedAt),
+    { method: 'PATCH', body: JSON.stringify(dataDocument(trimmed as unknown as Record<string, unknown>)) });
+
+  onProgress('Verificando a nova versão do servidor…');
+  const confirmed = await serverPlatformForBackup(uid, token, local.id);
+  if ((confirmed.platform.profiles || []).length !== (trimmed.profiles || []).length
+    || (confirmed.platform.purchases || []).length !== (trimmed.purchases || []).length) {
+    throw new Error('O servidor apresentou contagens diferentes; mantenha o backup e não limpe o cache.');
+  }
+  return {
+    numberOfMediaParts: pieces.length, platformSizeKiB: Math.round(size / 1024),
+    profiles: (trimmed.profiles || []).length, purchases: (trimmed.purchases || []).length
+  };
+}
