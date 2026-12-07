@@ -10,6 +10,8 @@ interface SyncDiagnosticProps {
   queuedChanges: number;
   firebasePending: boolean;
   onRetry: () => void;
+  retrying: boolean;
+  retryMessage: string | null;
   lastConfirmed: string | null;
   localPlatforms: number;
   localProfiles: number;
@@ -78,7 +80,8 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
               <p>Ter o mesmo número de contas no servidor não significa que todas as edições foram salvas.</p>
             </div>
           )}
-          {props.error && <p className="text-rose-600 dark:text-rose-400">{props.error}</p>}
+          {props.retryMessage && <p role="status" aria-live="polite" className="rounded-lg bg-indigo-500/5 border border-indigo-500/20 p-2 text-[11px] leading-relaxed text-indigo-600 dark:text-indigo-300">{props.retryMessage}</p>}
+          {props.error && !props.retryMessage && <p className="text-rose-600 dark:text-rose-400">{props.error}</p>}
           {recoveryExists && (
             <p className="flex gap-1.5 text-amber-600 dark:text-amber-400">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0"/>
@@ -87,10 +90,10 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
           )}
           <div className="flex flex-wrap gap-2">
             {isPending && !props.isGuest && (
-              <button type="button" onClick={props.onRetry}
-                className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 text-white font-semibold px-3 py-2">
-                <RefreshCw className="w-3.5 h-3.5"/>
-                Tentar sincronizar
+              <button type="button" onClick={props.onRetry} disabled={props.retrying}
+                className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 text-white font-semibold px-3 py-2 disabled:opacity-60 disabled:cursor-wait">
+                <RefreshCw className={`w-3.5 h-3.5 ${props.retrying ? 'animate-spin' : ''}`}/>
+                {props.retrying ? 'Verificando gravações…' : 'Tentar sincronizar'}
               </button>
             )}
             <button type="button" onClick={props.onVerify} disabled={props.isGuest || props.checking}
@@ -99,7 +102,7 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
               {props.checking ? 'Consultando servidor…' : 'Conferir dados da nuvem'}
             </button>
           </div>
-          <p className="text-[10px] text-neutral-500">Consultar a nuvem é somente leitura. Tentar sincronizar reenvia as alterações pendentes sem apagar registros.</p>
+          <p className="text-[10px] text-neutral-500">Consultar a nuvem é somente leitura. Tentar sincronizar solicita a confirmação do Firebase e reenvia alterações guardadas pelo aplicativo, sem limpar o cache.</p>
         </div>
       )}
     </section>
