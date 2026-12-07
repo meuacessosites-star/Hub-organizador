@@ -123,6 +123,36 @@ export async function externalizePlatformImages<T>(
   return converted;
 }
 
+/** Read-only server counts independent of Firestore's offline write queue.
+ *  Count media documents separately so they never appear as platforms. */
+export async function inspectCloudRecords(uid: string, token: string): Promise<{
+  platforms: number; profiles: number; purchases: number; mediaParts: number;
+}> {
+  let platforms = 0;
+  let profiles = 0;
+  let purchases = 0;
+  let mediaParts = 0;
+  let pageToken = '';
+  let pages = 0;
+  do {
+    if (++pages > 200) throw new Error('A consulta encontrou páginas demais.');
+    const path = '/users/' + encodeURIComponent(uid) + '/platforms?pageSize=100' +
+      (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '');
+    const result = await requestRest<{ documents?: RestDocument[]; nextPageToken?: string }>(token, path);
+    for (const document of result.documents || []) {
+      if (document.fields?.mediaKind?.stringValue === 'hub-platform-media-part-v1') {
+        mediaParts++;
+        continue;
+      }
+      platforms++;
+      profiles += document.fields?.profiles?.arrayValue?.values?.length || 0;
+      purchases += document.fields?.purchases?.arrayValue?.values?.length || 0;
+    }
+    pageToken = result.nextPageToken || '';
+  } while (pageToken);
+  return { platforms, profiles, purchases, mediaParts };
+}
+
 export interface RepairResult {
   numberOfMediaParts: number;
   platformSizeKiB: number;
