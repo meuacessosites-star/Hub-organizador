@@ -1,4 +1,7 @@
 import { useState } from 'react';
+import { auth } from '../firebase';
+import type { Platform } from '../types';
+import { makeRecoveryBackup, serverPlatformForBackup, repairOversizedPlatform } from '../lib/platformRepair';
 import { CheckCircle2, Cloud, CloudOff, RefreshCw, ChevronDown, ChevronUp, AlertTriangle } from 'lucide-react';
 
 interface SyncDiagnosticProps {
@@ -9,7 +12,8 @@ interface SyncDiagnosticProps {
   pending: boolean;
   queuedChanges: number;
   firebasePending: boolean;
-  pendingPlatformDetails: Array<{ name: string; approximateKiB: number; unusuallyLarge: boolean }>;
+  pendingPlatformDetails: Array<{ id: string; name: string; approximateKiB: number; unusuallyLarge: boolean }>;
+  localPlatformData: Platform[];
   onRetry: () => void;
   retrying: boolean;
   retryMessage: string | null;
@@ -26,6 +30,56 @@ interface SyncDiagnosticProps {
 /** Read-only status. Never automatically imports or overwrites data. */
 export function SyncDiagnostic(props: SyncDiagnosticProps) {
   const [expanded, setExpanded] = useState(false);
+  const [repairPlatformId, setRepairPlatformId] = useState<string | null>(null);
+  const [recoveryDownloaded, setRecoveryDownloaded] = useState(false);
+  const [backupAcknowledged, setBackupAcknowledged] = useState(false);
+  const [repairInProgress, setRepairInProgress] = useState(false);
+  const [repairMessage, setRepairMessage] = useState<string | null>(null);
+  const oversized = props.pendingPlatformDetails.find(p => p.id === repairPlatformId);
+  const currentPlatform = props.localPlatformData.find(p => p.id === repairPlatformId);
+
+  const downloadRecovery = async () => {
+    if (!currentPlatform || !auth.currentUser || auth.currentUser.uid !== props.uid) return;
+    setRepairInProgress(true);
+    setRepairMessage('Preparando backup da versão local e da versão existente na nuvem…');
+    try {
+      const token = await auth.currentUser.getIdToken();
+      const server = await serverPlatformForBackup(props.uid, token, currentPlatform.id);
+      const backup = makeRecoveryBackup(currentPlatform, server.platform);
+      const url = URL.createObjectURL(backup);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = 'backup-privado-hub-organizador-' + new Date().toISOString().slice(0,10) + '.json';
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+      setRecoveryDownloaded(true);
+      setRepairMessage('Backup preparado. CONFIRA que o arquivo JSON foi salvo no dispositivo antes de continuar. Ele contém dados privados, incluindo senhas.');
+    } catch (error) {
+      setRepairMessage('Não foi possível preparar o backup: ' + (error as Error).message + '. Não tente o reparo ainda.');
+    } finally {
+      setRepairInProgress(false);
+    }
+  };
+
+  const startRepair = async () => {
+    if (!currentPlatform || !auth.currentUser || auth.currentUser.uid !== props.uid
+        || !recoveryDownloaded || !backupAcknowledged) return;
+    setRepairInProgress(true);
+    try {
+      const token = await auth.currentUser.getIdToken(true);
+      const result = await repairOversizedPlatform(props.uid, token, currentPlatform, setRepairMessage);
+      setRepairMessage('O servidor confirmou ' + result.profiles + ' contas, ' + result.purchases +
+        ' compras e ' + result.numberOfMediaParts + ' partes de fotos. Documento reduzido a aproximadamente ' +
+        result.platformSizeKiB + ' KB. Não limpe os dados do navegador; confira a sincronização após reabrir o aplicativo.');
+    } catch (error) {
+      setRepairMessage('Reparo interrompido: ' + (error as Error).message +
+        '. Seus dados locais não foram apagados. Guarde o backup e não limpe o navegador.');
+    } finally {
+      setRepairInProgress(false);
+    }
+  };
   const mismatch = props.serverProfiles !== null && (
     props.serverProfiles !== props.localProfiles || props.serverPlatforms !== props.localPlatforms
   );
@@ -82,10 +136,23 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
                 <div className="space-y-1 rounded-lg border border-amber-500/20 p-2">
                   <p className="font-semibold">Documentos com gravação pendente:</p>
                   {props.pendingPlatformDetails.map((platform, index) => (
-                    <p key={index} className="break-words">
-                      {platform.name} · aproximadamente {platform.approximateKiB} KB
-                      {platform.unusuallyLarge ? ' — tamanho elevado; pode impedir o salvamento' : ''}
-                    </p>
+                    <div key={index} className="break-words">
+                      <p>{platform.name} · aproximadamente {platform.approximateKiB} KB
+                        {platform.unusuallyLarge ? ' — tamanho elevado; pode impedir o salvamento' : ''}
+                      </p>
+                      {platform.unusuallyLarge && (
+                        <button type="button" disabled={repairInProgress}
+                          onClick={() => {
+                            setRepairPlatformId(platform.id);
+                            setRecoveryDownloaded(false);
+                            setBackupAcknowledged(false);
+                            setRepairMessage(null);
+                          }}
+                          className="mt-1 underline font-semibold text-indigo-500">
+                          Preparar recuperação segura
+                        </button>
+                      )}
+                    </div>
                   ))}
                 </div>
               )}
@@ -93,6 +160,35 @@ export function SyncDiagnostic(props: SyncDiagnosticProps) {
                 <p>A gravação pendente pode estar em outra coleção, como categorias, status ou perfis padrão, não necessariamente nas plataformas.</p>
               )}
               <p>Ter o mesmo número de contas no servidor não significa que todas as edições foram salvas.</p>
+            </div>
+          )}
+          {repairPlatformId && oversized && currentPlatform && (
+            <div className="space-y-3 rounded-xl border border-amber-500/30 p-3 text-[11px]">
+              <h3 className="font-bold text-neutral-800 dark:text-neutral-100">Recuperação do documento: {oversized.name}</h3>
+              <p className="text-neutral-600 dark:text-neutral-300">
+                As imagens serão separadas em documentos menores, sem reduzir a resolução. O aplicativo não limpará o cache.
+                Faça um backup privado ANTES de permitir alterações na nuvem. Não compartilhe o arquivo: ele contém dados confidenciais.
+              </p>
+              <button type="button" onClick={downloadRecovery} disabled={repairInProgress}
+                className="rounded-lg border border-indigo-500/40 px-3 py-2 font-semibold text-indigo-500 disabled:opacity-60">
+                1. Baixar backup das duas versões
+              </button>
+              {recoveryDownloaded && (
+                <label className="flex items-start gap-2 text-neutral-700 dark:text-neutral-200">
+                  <input type="checkbox" checked={backupAcknowledged}
+                    onChange={event => setBackupAcknowledged(event.target.checked)}
+                    className="mt-0.5"/>
+                  Confirmei que o arquivo JSON foi salvo e está guardado em segurança.
+                </label>
+              )}
+              <button type="button" onClick={startRepair}
+                disabled={!recoveryDownloaded || !backupAcknowledged || repairInProgress}
+                className="block rounded-lg bg-amber-600 px-3 py-2 font-bold text-white disabled:opacity-40">
+                2. Reparar imagens e sincronização
+              </button>
+              {repairMessage && <p role="status" aria-live="polite" className="rounded-lg border border-indigo-500/20 p-2 text-indigo-600 dark:text-indigo-300 break-words">{repairMessage}</p>}
+              <button type="button" className="text-neutral-500 underline"
+                onClick={() => setRepairPlatformId(null)} disabled={repairInProgress}>Fechar recuperação</button>
             </div>
           )}
           {props.retryMessage && <p role="status" aria-live="polite" className="rounded-lg bg-indigo-500/5 border border-indigo-500/20 p-2 text-[11px] leading-relaxed text-indigo-600 dark:text-indigo-300">{props.retryMessage}</p>}
