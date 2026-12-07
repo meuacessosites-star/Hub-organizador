@@ -7,6 +7,7 @@ import { collection, doc, onSnapshot, setDoc, deleteDoc, getDocsFromServer, runT
 import { safeParse, safeSetItem, safeGetItem, safeRemoveItem, orderPurchaseStatuses } from '../lib/utils';
 import { handleFirestoreError, OperationType } from '../utils/firebaseErrors';
 import { applyPlatformMutation, changedFields, type PlatformMutation } from '../lib/platformMutations';
+import { collectPlatformMedia, hydratePlatformMedia, replaceKnownMedia, splitMediaDataUrl, isMediaDocument, estimateFirestoreBytes, type MediaPartDocument } from '../lib/platformMedia';
 
 const DEFAULT_TAGS: Tag[] = [
   { id: 'tag-1', name: 'Importante', emoji: '⭐', color: '#f59e0b' },
@@ -258,6 +259,7 @@ export function useStorage() {
   const categoriesRef = useRef<Category[]>(DEFAULT_CATEGORIES);
   const platformsRef = useRef<Platform[]>([]);
   const pendingPlatformCreatesRef = useRef(new Map<string, Promise<void>>());
+  const hydratedMediaRef = useRef(new Map<string, string>());
   // Changes made offline are retained as small operations rather than
   // overwriting an entire platform when the connection comes back.
   const mutationFlushRunningRef = useRef(false);
@@ -307,6 +309,7 @@ export function useStorage() {
       setQueuedMutationCount(0);
       setFirebasePendingWrites(false);
       setPendingPlatformDetails([]);
+      hydratedMediaRef.current = new Map();
       firebasePendingRef.current = false;
       setCloudPendingWrites(false);
       setCloudLastConfirmed(null);
@@ -543,14 +546,14 @@ export function useStorage() {
         const pendingOperations = getPendingMutations(user.uid);
         firebasePendingRef.current = snap.metadata.hasPendingWrites;
         setFirebasePendingWrites(snap.metadata.hasPendingWrites);
-        // Firebase metadata identifies which platform document is pending.
-        // A platform contains photos from multiple purchases, so an
-        // oversized document may be one cause of an unacknowledged write.
-        setPendingPlatformDetails(snap.docs
+        // Media are stored in separate small documents in the same
+        // collection and must never be counted as platforms.
+        const visibleDocuments = snap.docs.filter(entry => !isMediaDocument(entry.data()));
+        setPendingPlatformDetails(visibleDocuments
           .filter(document => document.metadata.hasPendingWrites)
           .map(document => {
             const data = document.data() as Platform;
-            const approximateBytes = new TextEncoder().encode(JSON.stringify(data)).length;
+            const approximateBytes = estimateFirestoreBytes(data);
             return {
               name: data.name || 'Plataforma sem nome',
               approximateKiB: Math.round(approximateBytes / 1024),
@@ -564,18 +567,22 @@ export function useStorage() {
         if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) {
           setCloudLastConfirmed(new Date().toISOString());
           if (pendingOperations.length === 0) setCloudSyncError(null);
-          setCloudPlatformCount(snap.size);
-          setCloudProfileCount(snap.docs.reduce((total, entry) => total + ((entry.data() as Platform).profiles || []).length, 0));
+          setCloudPlatformCount(visibleDocuments.length);
+          setCloudProfileCount(visibleDocuments.reduce((total, entry) => total + ((entry.data() as Platform).profiles || []).length, 0));
         }
 
         // Firestore may first deliver an incomplete/offline IndexedDB cache.
         // Do not erase a more complete local copy before a server response.
         if (snap.metadata.fromCache && localPlats.length > 0) return;
 
-        const serverPlats = snap.docs.map(d => {
-          const data = d.data() as Platform;
-          return { ...data, id: d.id, ownerId: user.uid };
-        });
+        const { media, platforms: platformEntries } = collectPlatformMedia(
+          snap.docs.map(d => ({ id: d.id, data: d.data() as Record<string, unknown> }))
+        );
+        const serverPlats = platformEntries.map(entry => hydratePlatformMedia(
+          { ...(entry.data as unknown as Platform), id: entry.id, ownerId: user.uid },
+          media,
+          hydratedMediaRef.current
+        ));
         // Keep unconfirmed local edits visible when a server snapshot arrives.
         // They will be replayed individually against the newest server version.
         const cloudPlats = serverPlats.map(platform =>
