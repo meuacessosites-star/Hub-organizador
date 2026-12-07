@@ -249,6 +249,25 @@ export function useStorage() {
   const categoriesRef = useRef<Category[]>(DEFAULT_CATEGORIES);
   const platformsRef = useRef<Platform[]>([]);
   const pendingPlatformCreatesRef = useRef(new Map<string, Promise<void>>());
+  // Changes made offline are retained as small operations rather than
+  // overwriting an entire platform when the connection comes back.
+  const mutationFlushRunningRef = useRef(false);
+  const mutationsUserRef = useRef('');
+  const pendingMutationsRef = useRef<Array<{ operationId: string; platformId: string; mutation: PlatformMutation }>>([]);
+
+  const getPendingMutations = (uid: string) => {
+    if (mutationsUserRef.current !== uid) {
+      mutationsUserRef.current = uid;
+      pendingMutationsRef.current = safeParse(
+        safeGetItem(`hub_user_${uid}_pending_platform_mutations`), []
+      );
+    }
+    return pendingMutationsRef.current;
+  };
+  const persistPendingMutations = (uid: string) => {
+    safeSetItem(`hub_user_${uid}_pending_platform_mutations`, JSON.stringify(pendingMutationsRef.current));
+    setCloudPendingWrites(pendingMutationsRef.current.length > 0);
+  };
   const statusesRef = useRef<Status[]>(DEFAULT_STATUSES);
   const profilePresetsRef = useRef<ProfilePreset[]>(DEFAULT_PROFILE_PRESETS);
 
@@ -494,7 +513,12 @@ export function useStorage() {
 
         checkRemoteChangesAndNotify('platforms', snap);
 
-        setCloudPendingWrites(snap.metadata.hasPendingWrites);
+        // Include locally queued transactions (Firestore metadata covers only
+        // native pending writes, not transactions awaiting connectivity).
+        const pendingOperations = safeParse<Array<{ platformId: string; mutation: PlatformMutation }>>(
+          safeGetItem(`hub_user_${user.uid}_pending_platform_mutations`), []
+        );
+        setCloudPendingWrites(snap.metadata.hasPendingWrites || pendingOperations.length > 0);
         setCloudSyncStatus(
           snap.metadata.fromCache ? 'cache' : 'online'
         );
@@ -509,10 +533,23 @@ export function useStorage() {
         // Do not erase a more complete local copy before a server response.
         if (snap.metadata.fromCache && localPlats.length > 0) return;
 
-        const cloudPlats = snap.docs.map(d => {
+        const serverPlats = snap.docs.map(d => {
           const data = d.data() as Platform;
           return { ...data, id: d.id, ownerId: user.uid };
         });
+        // Keep unconfirmed local edits visible when a server snapshot arrives.
+        // They will be replayed individually against the newest server version.
+        const cloudPlats = serverPlats.map(platform =>
+          pendingOperations
+            .filter(op => op.platformId === platform.id)
+            .reduce((current, op) => applyPlatformMutation(current, op.mutation), platform)
+        );
+        for (const local of platformsRef.current) {
+          if (!cloudPlats.some(remote => remote.id === local.id)
+              && pendingOperations.some(op => op.platformId === local.id)) {
+            cloudPlats.push(local);
+          }
+        }
 
         // Safeguard: if locally cached profiles/purchases are absent from the
         // confirmed server snapshot, preserve the local copy for recovery.
@@ -736,46 +773,69 @@ export function useStorage() {
     }
   }, [isDemoActive, user, isGuest]);
 
-  // Make independent profile/purchase changes against the latest Firestore
-  // document, instead of replacing arrays with a stale device copy.
-  const fbMutatePlatform = useCallback(async (
-    platformId: string, mutation: PlatformMutation, offlineCopy: Platform
+  // Firestore transactions use the newest server document, so edits to
+  // separate accounts/purchases from different devices do not overwrite
+  // each other. Offline operations remain in a local retry queue.
+  const flushPendingPlatformMutations = useCallback(async () => {
+    if (!user || isGuest || isDemoActive || mutationFlushRunningRef.current) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    const uid = user.uid;
+    getPendingMutations(uid);
+    mutationFlushRunningRef.current = true;
+    try {
+      while (pendingMutationsRef.current.length && mutationsUserRef.current === uid) {
+        const op = pendingMutationsRef.current[0];
+        try {
+          const initialWrite = pendingPlatformCreatesRef.current.get(op.platformId);
+          if (initialWrite) await initialWrite;
+          const ref = doc(db, 'users', uid, 'platforms', op.platformId);
+          await runTransaction(db, async transaction => {
+            const snapshot = await transaction.get(ref);
+            if (!snapshot.exists()) throw new Error('A plataforma não existe mais na nuvem.');
+            const remote = { ...(snapshot.data() as Platform), id: op.platformId, ownerId: uid };
+            const merged = applyPlatformMutation(remote, op.mutation);
+            transaction.set(ref, sanitizeForFirestore(merged));
+          });
+          pendingMutationsRef.current.shift();
+          persistPendingMutations(uid);
+          setCloudSyncError(null);
+        } catch (error) {
+          console.error('[Synchronizer] Operation remains in local queue:', error);
+          setCloudSyncStatus('error');
+          setCloudSyncError('Há alterações aguardando sincronização. Não limpe os dados deste dispositivo.');
+          addToast('Uma alteração ainda não foi salva na nuvem. Ela foi preservada neste dispositivo para nova tentativa.', 'warning', 6500);
+          break;
+        }
+      }
+    } finally {
+      mutationFlushRunningRef.current = false;
+      setCloudPendingWrites(pendingMutationsRef.current.length > 0);
+    }
+  }, [user?.uid, isGuest, isDemoActive, sanitizeForFirestore, addToast]);
+
+  useEffect(() => {
+    if (!user || isGuest || isDemoActive) return;
+    getPendingMutations(user.uid);
+    setCloudPendingWrites(pendingMutationsRef.current.length > 0);
+    void flushPendingPlatformMutations();
+    const onOnline = () => { void flushPendingPlatformMutations(); };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [user?.uid, isGuest, isDemoActive, flushPendingPlatformMutations]);
+
+  const fbMutatePlatform = useCallback((
+    platformId: string, mutation: PlatformMutation, _offlineCopy: Platform
   ) => {
     if (isDemoActive || !user || isGuest) return;
     const uid = user.uid;
-    const key = `platforms/${platformId}`;
-    recentLocalWritesRef.current.add(key);
-
-    // Keep the existing offline queue when the device is demonstrably offline.
-    // Online edits use transactions to prevent overwriting independent changes.
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      addToast('Sem internet: alteração guardada neste dispositivo. Evite editar a mesma plataforma em outro aparelho até sincronizar.', 'warning', 6000);
-      await fbSet('platforms', platformId, offlineCopy);
-      return;
-    }
-
-    try {
-      // A new platform might have been created a moment before its first profile.
-      // Its creation must be acknowledged before reading it in a transaction.
-      const initialWrite = pendingPlatformCreatesRef.current.get(platformId);
-      if (initialWrite) await initialWrite;
-
-      const ref = doc(db, 'users', uid, 'platforms', platformId);
-      await runTransaction(db, async transaction => {
-        const snapshot = await transaction.get(ref);
-        if (!snapshot.exists()) throw new Error('A plataforma não existe mais na nuvem. A alteração local foi preservada.');
-        const remote = { ...(snapshot.data() as Platform), id: platformId, ownerId: uid };
-        const next = applyPlatformMutation(remote, mutation);
-        transaction.set(ref, sanitizeForFirestore(next));
-      });
-    } catch (err) {
-      console.error('[Platform Sync] Não foi possível concluir a alteração:', err);
-      handleFirestoreError(err, OperationType.WRITE, `users/${uid}/platforms/${platformId}`);
-      setCloudSyncStatus('error');
-      setCloudSyncError('Uma alteração não foi confirmada na nuvem. Não limpe os dados deste dispositivo.');
-      addToast('A alteração ainda não foi confirmada no servidor. Confira Sincronização antes de editar em outro aparelho.', 'error', 7000);
-    }
-  }, [user?.uid, isGuest, isDemoActive, fbSet, sanitizeForFirestore, addToast]);
+    recentLocalWritesRef.current.add(`platforms/${platformId}`);
+    getPendingMutations(uid).push({
+      operationId: `mutation-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      platformId, mutation
+    });
+    persistPendingMutations(uid);
+    void flushPendingPlatformMutations();
+  }, [user?.uid, isGuest, isDemoActive, flushPendingPlatformMutations]);
 
   // Tag CRUD (Optimistic local updates + async Firestore backup)
   const addTag = useCallback((tag: Omit<Tag, 'id'>) => {
