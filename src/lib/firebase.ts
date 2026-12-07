@@ -33,10 +33,15 @@ export const TARGET_DATABASE_ID = getEnvVar("VITE_FIREBASE_DATABASE_ID") || fire
 export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 
-// Ensure auth persistence is set to LOCAL so users stay logged in across multiple devices/browsers without unexpected logouts
-setPersistence(auth, browserLocalPersistence).catch((err) => {
-  console.warn("Auth persistence error:", err);
-});
+// Each browser/device keeps its own persistent sign-in. Signing in on a
+// second device does not sign out the first. Await this before any interactive
+// login so the persistence setting cannot race authentication.
+export const authPersistenceReady: Promise<boolean> = setPersistence(auth, browserLocalPersistence)
+  .then(() => true)
+  .catch((err) => {
+    console.warn("This browser could not enable persistent Firebase sign-in:", err);
+    return false;
+  });
 
 export const db = initializeFirestore(app, {
   experimentalAutoDetectLongPolling: true,
