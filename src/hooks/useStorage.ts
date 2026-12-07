@@ -1447,77 +1447,114 @@ export function useStorage() {
     }
   }, [user, isGuest, fbDelete]);
 
-  // Firebase SDK writes and the application's custom operation queue are
-  // independent. A retry must check BOTH, not just replay custom operations.
+  // Diagnose server reachability independently of pending Firebase writes.
+  // Previously waitForPendingWrites blocked the server check and produced a
+  // generic timeout even when the exact problem was an unacknowledged write.
   const retryCloudSync = useCallback(async () => {
     if (!user || isGuest || isDemoActive || cloudRetryRunningRef.current) return;
     cloudRetryRunningRef.current = true;
     setCloudRetrying(true);
-    setCloudRetryMessage('Verificando conexão e gravações pendentes…');
-    const timeout = <T,>(task: Promise<T>, milliseconds: number): Promise<T> =>
+    setCloudRetryMessage('Iniciando diagnóstico de conexão…');
+    const withDeadline = <T,>(task: Promise<T>, milliseconds: number): Promise<T> =>
       new Promise<T>((resolve, reject) => {
-        const timer = window.setTimeout(() =>
-          reject(new Error('timeout')), milliseconds);
+        const timer = window.setTimeout(() => reject(new Error('timeout')), milliseconds);
         task.then(
           value => { window.clearTimeout(timer); resolve(value); },
           error => { window.clearTimeout(timer); reject(error); }
         );
       });
+    const describeError = (error: unknown, stage: string): string => {
+      const code = (error as { code?: string })?.code || '';
+      if ((error as Error)?.message === 'timeout') return `${stage}: não houve resposta do Firebase dentro do prazo.`;
+      if (code.includes('permission-denied')) return `${stage}: o servidor negou permissão para esta conta.`;
+      if (code.includes('unauthenticated')) return `${stage}: a autenticação não foi aceita pelo servidor.`;
+      if (code.includes('unavailable') || code.includes('deadline-exceeded')) return `${stage}: conexão com o serviço indisponível.`;
+      return `${stage}: a confirmação falhou (${code || 'erro não identificado'}).`;
+    };
+
     try {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        setCloudRetryMessage('Este aparelho está sem conexão. As alterações continuam armazenadas localmente.');
+        setCloudSyncStatus('cache');
+        setCloudRetryMessage('O aparelho informa estar sem internet. Seus dados locais foram preservados.');
         return;
       }
+      let networkError: string | null = null;
+      let serverError: string | null = null;
+      let writeError: string | null = null;
+      let serverResponded = false;
 
-      // Re-enable Firestore's network if previously disabled or paused.
-      // Do not clear its cache: it may contain the user's only copy of edits.
-      await timeout(enableNetwork(db), 10000);
-
-      if (firebasePendingRef.current) {
-        setCloudRetryMessage('Aguardando confirmação de gravações do Firebase…');
-        // Official API also covers writes recovered from a previous session.
-        // The timeout avoids an unresponsive button on a disconnected SDK.
-        await timeout(waitForPendingWrites(db), 15000);
-        firebasePendingRef.current = false;
-        setFirebasePendingWrites(false);
+      setCloudRetryMessage('1/3 — Verificando a conexão do Firebase…');
+      try {
+        await withDeadline(enableNetwork(db), 8000);
+      } catch (error) {
+        networkError = describeError(error, 'Conexão');
       }
 
-      setCloudRetryMessage('Conferindo alterações e dados do servidor…');
-      await flushPendingPlatformMutations();
+      // Query the server BEFORE waiting on the write queue. This tells us
+      // whether the user's session/database can be reached at all.
+      setCloudRetryMessage('2/3 — Consultando as contas no servidor…');
+      try {
+        const snapshot = await withDeadline(
+          getDocsFromServer(collection(db, 'users', user.uid, 'platforms')), 12000
+        );
+        serverResponded = true;
+        setCloudPlatformCount(snapshot.size);
+        setCloudProfileCount(snapshot.docs.reduce((sum, entry) =>
+          sum + ((entry.data() as Platform).profiles || []).length, 0));
+        setCloudLastConfirmed(new Date().toISOString());
+      } catch (error) {
+        serverError = describeError(error, 'Consulta ao servidor');
+      }
 
-      // A direct server fetch diagnoses connection/auth failures even when
-      // no custom queue exists. This read never replaces local data.
-      const snap = await timeout(
-        getDocsFromServer(collection(db, 'users', user.uid, 'platforms')), 12000
-      );
-      setCloudPlatformCount(snap.size);
-      setCloudProfileCount(snap.docs.reduce((sum, document) =>
-        sum + ((document.data() as Platform).profiles || []).length, 0));
-      setCloudLastConfirmed(new Date().toISOString());
-      const remaining = getPendingMutations(user.uid).length;
-      setQueuedMutationCount(remaining);
-      setCloudPendingWrites(firebasePendingRef.current || remaining > 0);
-      if (remaining > 0 || firebasePendingRef.current) {
-        setCloudRetryMessage(`Servidor acessível, mas ainda há ${remaining} alteração(ões) na fila. Os dados locais foram preservados.`);
-      } else {
+      // SDK writes can be held by other collections (tags, statuses, etc.)
+      // and aren't necessarily related to the platforms shown on screen.
+      if (firebasePendingRef.current) {
+        setCloudRetryMessage('3/3 — Aguardando gravações pendentes do Firebase…');
+        try {
+          await withDeadline(waitForPendingWrites(db), 12000);
+          firebasePendingRef.current = false;
+          setFirebasePendingWrites(false);
+        } catch (error) {
+          writeError = describeError(error, 'Gravações pendentes');
+        }
+      }
+
+      if (!serverError && !networkError) {
+        setCloudRetryMessage('3/3 — Verificando alterações locais…');
+        // Firestore transactions remain on their own durable queue.
+        // This may continue until connectivity is restored; don't block the
+        // diagnostic button awaiting a stalled transaction.
+        void flushPendingPlatformMutations();
+      }
+
+      const queued = getPendingMutations(user.uid).length;
+      setQueuedMutationCount(queued);
+      setCloudPendingWrites(firebasePendingRef.current || queued > 0);
+
+      const details = [networkError, serverError, writeError].filter(Boolean);
+      if (details.length) {
+        const message = details.join(' ') +
+          ' Seus dados locais não foram apagados. Não limpe o cache até resolver.';
+        setCloudRetryMessage(message);
+        setCloudSyncError(message);
+        setCloudSyncStatus('error');
+      } else if (queued > 0 || firebasePendingRef.current) {
+        setCloudRetryMessage(`Servidor respondeu, mas ainda há alterações aguardando confirmação: ${queued} na fila do aplicativo${firebasePendingRef.current ? ' e gravações do Firebase' : ''}.`);
         setCloudSyncStatus('online');
         setCloudSyncError(null);
-        setCloudRetryMessage('Servidor consultado e gravações anteriores confirmadas. Confira os dados no outro aparelho.');
+      } else if (serverResponded) {
+        setCloudSyncStatus('online');
+        setCloudSyncError(null);
+        setCloudRetryMessage('Consulta ao servidor concluída; não há pendências detectadas neste momento. Confira também o outro dispositivo.');
+      } else {
+        setCloudRetryMessage('Não foi possível confirmar o servidor. Os dados do navegador estão preservados.');
+        setCloudSyncStatus('error');
       }
     } catch (error) {
-      const code = (error as { code?: string })?.code || '';
-      const timedOut = (error as Error)?.message === 'timeout';
-      const detail = timedOut
-        ? 'O Firebase não respondeu dentro do limite de verificação. A sincronização ainda não foi confirmada.'
-        : code.includes('permission-denied')
-          ? 'O Firebase recusou a permissão de acesso. Verifique a conta conectada e as permissões do projeto.'
-          : code.includes('unauthenticated')
-            ? 'O Firebase não reconheceu esta sessão. Verifique sua autenticação.'
-            : 'Não foi possível obter confirmação do Firebase. Verifique a internet e tente novamente.';
-      setCloudRetryMessage(`${detail} Não limpe os dados deste navegador.`);
-      setCloudSyncError(detail);
+      const message = describeError(error, 'Verificação');
+      setCloudRetryMessage(message + ' Não limpe os dados deste dispositivo.');
+      setCloudSyncError(message);
       setCloudSyncStatus('error');
-      console.error('[Cloud Sync Retry]', error);
     } finally {
       cloudRetryRunningRef.current = false;
       setCloudRetrying(false);
