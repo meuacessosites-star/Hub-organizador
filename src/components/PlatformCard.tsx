@@ -582,6 +582,14 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
                       </button>
                     </div>
 
+                    <div
+                      role="region"
+                      aria-label={`Lista de contas de ${platform.name}`}
+                      tabIndex={0}
+                      data-testid={`platform-accounts-scroll-${platform.id}`}
+                      className="min-w-0 max-h-[min(60vh,32rem)] overflow-y-auto overflow-x-hidden rounded-lg pr-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500"
+                    >
+                      <div className="flex min-w-0 flex-col gap-2.5">
                     {platform.profiles.map((profile, prIdx) => {
                       const isCollapsed = !!collapsedProfiles[profile.id];
                       const isActiveMatch = profile.id === activeMatchProfileId;
@@ -650,6 +658,7 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
                           {/* Draggable Front Card */}
                           <motion.div
                             drag="x"
+                            style={{ touchAction: "pan-y" }}
                             dragConstraints={{ left: -140, right: 0 }}
                             dragElastic={{ left: 0.1, right: 0.1 }}
                             dragMomentum={false}
@@ -921,6 +930,8 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
                         </div>
                       );
                     })}
+                      </div>
+                    </div>
                   </div>
                 )}
 
@@ -1012,6 +1023,14 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
                       <span className="font-bold text-indigo-600 dark:text-indigo-400">💡 Dica de Controle:</span> Clique em uma compra para gerenciar fotos de produtos, notas detalhadas e pacotes (bundles), ou clique diretamente no botão de status colorido para avançar a etapa da entrega!
                     </div>
 
+                    <div
+                      role="region"
+                      aria-label={`Lista de compras de ${platform.name}`}
+                      tabIndex={0}
+                      data-testid={`platform-purchases-scroll-${platform.id}`}
+                      className="min-w-0 max-h-[min(60vh,32rem)] overflow-y-auto overflow-x-hidden rounded-lg pr-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500"
+                    >
+                      <div className="flex min-w-0 flex-col gap-3">
                     {platform.purchases.map((purchase, purIdx) => {
                       const buyerProfile = platform.profiles.find(
                         (p) => p.id === purchase.profileId
@@ -1317,6 +1336,8 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
                         </React.Fragment>
                       );
                     })}
+                      </div>
+                    </div>
                   </div>
                 )}
 
