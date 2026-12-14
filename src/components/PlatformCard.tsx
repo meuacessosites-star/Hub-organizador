@@ -443,25 +443,25 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
       {/* Card Bottom Panel (always visible when collapsed) */}
       <AnimatePresence initial={false}>
         {!isExpanded && (
-          <div className="px-5 pb-5 pt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-3 min-w-0 border-t border-neutral-100/50 dark:border-white/[0.04] mt-1 select-none">
+          <div className="px-5 pb-5 pt-4 flex items-center justify-between gap-2 min-w-0 border-t border-neutral-100/50 dark:border-white/[0.04] mt-1 select-none">
             {/* Category badge - Pill style */}
             <div
               id={`platform-card-category-badge-${platform.id}`}
               data-testid={`platform-card-category-badge-${platform.id}`}
-              className="flex shrink-0 max-w-full items-center gap-2 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-neutral-100 text-neutral-600 border border-neutral-200/50 dark:bg-white/[0.05] dark:text-neutral-400 dark:border-white/[0.05] hover:bg-neutral-200 dark:hover:bg-white/[0.08] transition-colors"
+              className="flex min-w-0 items-center gap-2 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-neutral-100 text-neutral-600 border border-neutral-200/50 dark:bg-white/[0.05] dark:text-neutral-400 dark:border-white/[0.05] hover:bg-neutral-200 dark:hover:bg-white/[0.08] transition-colors"
             >
               <CategoryIcon icon={categoryIcon} className="w-3.5 h-3.5 shrink-0" />
               <span className="min-w-0 break-words [overflow-wrap:anywhere]" data-testid={`platform-card-category-name-${platform.id}`}>{categoryName}</span>
             </div>
 
             {/* Profile Avatars indicators */}
-            <div data-testid={`platform-card-profile-avatars-${platform.id}`} className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 py-1">
-              {platform.profiles.map((profile, prIdx) => (
+            <div data-testid={`platform-card-profile-avatars-${platform.id}`} className="ml-auto flex shrink-0 items-center justify-end gap-0.5 py-1">
+              {platform.profiles.slice(0, 3).map((profile, prIdx) => (
                 <AvatarFrame
                   key={`p-avatar-${platform.id}-${profile.id}-${prIdx}`}
                   profileId={profile.id}
                   settings={profile.avatarFrame}
-                  size={30}
+                  size={28}
                   className="shrink-0"
                 >
                 <div
@@ -501,6 +501,9 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
                 </div>
                 </AvatarFrame>
               ))}
+              {platform.profiles.length > 3 && (
+                <button type="button" onClick={() => { setActiveTab("contas"); setIsExpanded(true); }} aria-label={`Ver todas as ${platform.profiles.length} contas`} title={`Mais ${platform.profiles.length - 3} contas`} className="ml-1 inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-full border border-neutral-200 bg-neutral-100 px-1 text-[10px] font-bold text-neutral-600 hover:bg-indigo-50 hover:text-indigo-600 dark:border-white/10 dark:bg-white/[0.07] dark:text-neutral-300 dark:hover:text-indigo-300">+{platform.profiles.length - 3}</button>
+              )}
             </div>
           </div>
         )}
