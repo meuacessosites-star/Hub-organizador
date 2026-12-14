@@ -443,26 +443,26 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
       {/* Card Bottom Panel (always visible when collapsed) */}
       <AnimatePresence initial={false}>
         {!isExpanded && (
-          <div className="px-5 pb-5 pt-4 flex items-center justify-between border-t border-neutral-100/50 dark:border-white/[0.04] mt-1 select-none">
+          <div className="px-5 pb-5 pt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-3 min-w-0 border-t border-neutral-100/50 dark:border-white/[0.04] mt-1 select-none">
             {/* Category badge - Pill style */}
             <div
               id={`platform-card-category-badge-${platform.id}`}
               data-testid={`platform-card-category-badge-${platform.id}`}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-neutral-100 text-neutral-600 border border-neutral-200/50 dark:bg-white/[0.05] dark:text-neutral-400 dark:border-white/[0.05] hover:bg-neutral-200 dark:hover:bg-white/[0.08] transition-colors"
+              className="flex shrink-0 max-w-full items-center gap-2 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-neutral-100 text-neutral-600 border border-neutral-200/50 dark:bg-white/[0.05] dark:text-neutral-400 dark:border-white/[0.05] hover:bg-neutral-200 dark:hover:bg-white/[0.08] transition-colors"
             >
-              <CategoryIcon icon={categoryIcon} className="w-3.5 h-3.5" />
-              <span data-testid={`platform-card-category-name-${platform.id}`}>{categoryName}</span>
+              <CategoryIcon icon={categoryIcon} className="w-3.5 h-3.5 shrink-0" />
+              <span className="min-w-0 break-words [overflow-wrap:anywhere]" data-testid={`platform-card-category-name-${platform.id}`}>{categoryName}</span>
             </div>
 
             {/* Profile Avatars indicators */}
-            <div className="flex items-center -space-x-2 overflow-hidden">
+            <div data-testid={`platform-card-profile-avatars-${platform.id}`} className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 py-1">
               {platform.profiles.map((profile, prIdx) => (
                 <AvatarFrame
                   key={`p-avatar-${platform.id}-${profile.id}-${prIdx}`}
                   profileId={profile.id}
                   settings={profile.avatarFrame}
                   size={30}
-                  className="cursor-pointer hover:z-10 transition-transform hover:scale-110"
+                  className="shrink-0"
                 >
                 <div
                   title={`${profile.name} (${profile.email || profile.username || ''})`}
