@@ -73,7 +73,7 @@ export interface Purchase {
   discount: number;
   finalPrice: number;
   notes?: string;
-  date: string; // ISO String
+  date: string; // YYYY-MM-DD (legacy ISO timestamps are also supported)
   productImages?: string[];
   paymentDate?: string;
   paymentMethod?: string;

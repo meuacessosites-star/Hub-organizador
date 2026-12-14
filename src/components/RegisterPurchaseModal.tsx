@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { resizePurchaseImage } from "../utils/imageHelper";
-import { localCalendarDate } from '../lib/utils';
+import { localCalendarDate, calendarDateKey, formatMoneyBR } from '../lib/utils';
 import { Platform, Profile, Purchase, PurchaseStatus, Tag, Status, BundleItem } from '../types';
 import { X, ShoppingBag, Link, CreditCard, Receipt, AlignLeft, Trash2, Image as ImageIcon, Upload, Loader2, Sparkles, ExternalLink, Plus, Settings2, Check, Pencil, Palette, Building2, CreditCard as CardIcon, Search } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -588,8 +588,8 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
         setNotes(purchase.notes || '');
         setProductImages([...(purchase.productImages || [])]);
 
-        setPurchaseDate(purchase.date ? purchase.date.substring(0, 10) : localCalendarDate());
-        setPaymentDate(purchase.paymentDate ? purchase.paymentDate.substring(0, 10) : '');
+        setPurchaseDate(calendarDateKey(purchase.date) || localCalendarDate());
+        setPaymentDate(calendarDateKey(purchase.paymentDate));
         const pm = purchase.paymentMethod || '';
         const standardPmList = ['Pix', 'cartao', 'parcelada', 'Boleto Bancário', 'Dinheiro', 'conta'];
         if (standardPmList.includes(pm)) {
@@ -605,7 +605,7 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
         setBankName(purchase.bankName || '');
         setInstallments(purchase.installments || 1);
         setCardName(purchase.cardName || '');
-        setDeliveryDate(purchase.deliveryDate ? purchase.deliveryDate.substring(0, 10) : '');
+        setDeliveryDate(calendarDateKey(purchase.deliveryDate));
 
         setQuantity(purchase.quantity || 1);
         setIsBundle(purchase.isBundle || false);
@@ -1265,8 +1265,8 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
 
     setValidationErrors({});
 
-    // Convert date YYYY-MM-DD to ISO String format
-    const dateToSave = purchaseDate ? new Date(purchaseDate).toISOString() : new Date().toISOString();
+    // Keep the selected day independent of the device time zone.
+    const dateToSave = calendarDateKey(purchaseDate) || localCalendarDate();
 
     // Normalize bundle items to make sure image and images list are in sync
     const normalizedBundleItems = bundleItems.map((item) => {
@@ -1300,12 +1300,12 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
       notes,
       productImages,
       date: dateToSave,
-      paymentDate: paymentDate || undefined,
+      paymentDate: calendarDateKey(paymentDate) || undefined,
       paymentMethod: paymentMethod || undefined,
       bankName: bankName || undefined,
       installments: (paymentMethod === 'cartao' || paymentMethod === 'parcelada') ? installments : undefined,
       cardName: (paymentMethod === 'cartao' || paymentMethod === 'parcelada') ? cardName : undefined,
-      deliveryDate: deliveryDate || undefined,
+      deliveryDate: calendarDateKey(deliveryDate) || undefined,
       quantity,
       tags: selectedTagIds,
       isBundle,
@@ -1778,7 +1778,7 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
                               <div className="relative flex-1">
                                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-mono text-neutral-400">R$</span>
                                 <input
-                                  type="number"
+                                  type="number" lang="pt-BR" inputMode="decimal"
                                   placeholder="Preço (opcional)"
                                   value={item.price !== undefined ? item.price : ''}
                                   onChange={(e) => {
@@ -1942,7 +1942,7 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
                 <div className="min-w-0">
                   <span className="block text-[10px] font-bold uppercase tracking-wider text-indigo-500">Soma dos itens</span>
                   <span className="text-sm font-bold text-neutral-800 dark:text-neutral-100">
-                    R$ {itemsTotal.toFixed(2).replace('.', ',')}
+                    R$ {formatMoneyBR(itemsTotal)}
                   </span>
                   <span className="block text-[10px] text-neutral-500 dark:text-neutral-400">
                     {bundlePriceMode === 'items' ? 'Aplicada automaticamente ao preço final' : 'Preço ajustado manualmente'}
@@ -1969,7 +1969,7 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
                     R$
                   </span>
                   <input
-                    type="number"
+                    type="number" lang="pt-BR" inputMode="decimal"
                     step="0.01"
                     min="0"
                     value={originalPrice || ''}
@@ -1997,7 +1997,7 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
                     R$
                   </span>
                   <input
-                    type="number"
+                    type="number" lang="pt-BR" inputMode="decimal"
                     step="0.01"
                     min="0"
                     value={displayedDiscount || ''}
@@ -2019,7 +2019,7 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
                     R$
                   </span>
                   <input
-                    type="number"
+                    type="number" lang="pt-BR" inputMode="decimal"
                     step="0.01"
                     min="0"
                     value={Number.isFinite(displayedFinalPrice) ? displayedFinalPrice : ''}
@@ -2349,7 +2349,7 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
                   Data da Compra
                 </label>
                 <input
-                  type="date"
+                  type="date" lang="pt-BR"
                   value={purchaseDate}
                   onChange={(e) => setPurchaseDate(e.target.value)}
                   className="w-full h-11 px-3.5 rounded-lg text-sm bg-neutral-50 border border-neutral-200 text-neutral-800 focus:outline-none focus:border-indigo-500 font-mono font-medium dark:bg-[#111219] dark:border-[#2a2d40] dark:text-neutral-200 cursor-pointer"
@@ -2362,7 +2362,7 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
                   Data de Pagamento
                 </label>
                 <input
-                  type="date"
+                  type="date" lang="pt-BR"
                   value={paymentDate}
                   onChange={(e) => setPaymentDate(e.target.value)}
                   className="w-full h-11 px-3.5 rounded-lg text-sm bg-neutral-50 border border-neutral-200 text-neutral-800 focus:outline-none focus:border-indigo-500 font-mono font-medium dark:bg-[#111219] dark:border-[#2a2d40] dark:text-neutral-200 cursor-pointer"
@@ -2475,7 +2475,7 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
                   Quando Chegou (Entrega)
                 </label>
                 <input
-                  type="date"
+                  type="date" lang="pt-BR"
                   value={deliveryDate}
                   onChange={(e) => setDeliveryDate(e.target.value)}
                   className="w-full h-11 px-3.5 rounded-lg text-sm bg-neutral-50 border border-neutral-200 text-neutral-800 focus:outline-none focus:border-indigo-500 font-mono font-medium dark:bg-[#111219] dark:border-[#2a2d40] dark:text-neutral-200 cursor-pointer"

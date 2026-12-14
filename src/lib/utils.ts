@@ -112,10 +112,11 @@ export function nextPurchaseStatus(statuses: Status[], currentId: string): strin
  * não um instante em UTC. Evita que 25/11 apareça como 24/11 no Brasil.
  */
 export function localCalendarDate(date: Date = new Date()): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  const parts = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Recife', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(date);
+  const part = (type: string) => parts.find(value => value.type === type)?.value || '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
 /**
@@ -160,10 +161,26 @@ export function syncBundledPurchaseDelivery<
   return purchase;
 }
 
-export function formatCalendarDateBR(value: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (match) return `${match[3]}/${match[2]}/${match[1]}`;
-  // Valores antigos em formato timestamp continuam sendo tratados como instantes.
-  const timestamp = new Date(value);
-  return Number.isNaN(timestamp.getTime()) ? value : timestamp.toLocaleDateString('pt-BR');
+/** Dates entered in the editor are civil days, not instants.
+ * Preserve legacy ISO date prefixes exactly as the editor did. */
+export function calendarDateKey(value?: string): string {
+  if (!value) return '';
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:$|T)/.exec(value);
+  if (!match) return '';
+  const key = match[1] + '-' + match[2] + '-' + match[3];
+  const check = new Date(key + 'T00:00:00.000Z');
+  return Number.isNaN(check.getTime()) || check.toISOString().slice(0, 10) !== key ? '' : key;
+}
+
+export function formatCalendarDateBR(value: string, short = false): string {
+  const key = calendarDateKey(value);
+  if (!key) return value;
+  const [year, month, day] = key.split('-');
+  return short ? `${day}/${month}` : `${day}/${month}/${year}`;
+}
+
+export function formatMoneyBR(value: number): string {
+  return (Number.isFinite(value) ? value : 0).toLocaleString('pt-BR', {
+    minimumFractionDigits: 2, maximumFractionDigits: 2
+  });
 }

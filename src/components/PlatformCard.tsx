@@ -1,4 +1,4 @@
-import { safeUrl, orderPurchaseStatuses, nextPurchaseStatus, isPurchaseFinalStatus, localCalendarDate, formatCalendarDateBR } from "../lib/utils";
+import { safeUrl, orderPurchaseStatuses, nextPurchaseStatus, isPurchaseFinalStatus, localCalendarDate, formatCalendarDateBR, formatMoneyBR } from "../lib/utils";
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -1247,7 +1247,7 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
                             <div className="min-w-0">
                               <span className="text-[9px] text-neutral-500 block">Preço Final</span>
                               <span className="font-semibold font-mono text-indigo-600 dark:text-indigo-400 flex items-center gap-1 flex-wrap">
-                                <span>R$ {purchase.finalPrice.toFixed(2)}</span>
+                                <span>R$ {formatMoneyBR(purchase.finalPrice)}</span>
                                 {purchase.quantity && purchase.quantity > 1 && (
                                   <span className="text-[8px] font-sans text-neutral-400 dark:text-neutral-300 font-bold bg-neutral-100 dark:bg-neutral-800 px-1 py-0.5 rounded shrink-0 leading-none">
                                     {purchase.quantity} un.
@@ -1259,10 +1259,7 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
                               <span className="text-[9px] text-neutral-500 block">Data</span>
                               <span className="font-mono text-neutral-600 dark:text-neutral-300 flex items-center justify-end gap-1">
                                 <Calendar className="w-2.5 h-2.5 shrink-0" />
-                                {new Date(purchase.date).toLocaleDateString('pt-BR', {
-                                  day: '2-digit',
-                                  month: '2-digit',
-                                })}
+                                {formatCalendarDateBR(purchase.date, true)}
                               </span>
                             </div>
 

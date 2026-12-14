@@ -15,6 +15,7 @@ import {
   Legend,
 } from 'recharts';
 import { Category, Purchase, Platform } from '../types';
+import { calendarDateKey, formatMoneyBR } from '../lib/utils';
 import { useTheme } from '../context/ThemeContext';
 import { 
   BarChart3, 
@@ -86,8 +87,8 @@ export const CategoryChartPanel: React.FC<CategoryChartPanelProps> = ({
       // Group by Date for timeline (YYYY-MM-DD for sorting, formatted as DD/MM for display)
       if (purchase.date) {
         try {
-          const dateObj = new Date(purchase.date);
-          const dateStr = dateObj.toISOString().split('T')[0]; // YYYY-MM-DD
+          const dateStr = calendarDateKey(purchase.date);
+          if (!dateStr) return;
           const existingTime = timelineMap.get(dateStr) || { spent: 0, savings: 0, original: 0 };
           timelineMap.set(dateStr, {
             spent: existingTime.spent + final,
@@ -217,7 +218,7 @@ export const CategoryChartPanel: React.FC<CategoryChartPanelProps> = ({
                 <div key={`chart-p-${p.name || idx}-${idx}`} className="flex items-center justify-between gap-6">
                   <span className="text-neutral-400 font-semibold">{label}:</span>
                   <span className={`font-black ${valueColor}`}>
-                    R$ {p.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    R$ {formatMoneyBR(p.value)}
                   </span>
                 </div>
               );
@@ -225,7 +226,7 @@ export const CategoryChartPanel: React.FC<CategoryChartPanelProps> = ({
             
             {data.percentage !== undefined && (
               <span className="text-[10px] text-neutral-400 font-semibold block mt-1">
-                {data.percentage.toFixed(1)}% do total gasto
+                {data.percentage.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}% do total gasto
               </span>
             )}
           </div>
@@ -274,14 +275,14 @@ export const CategoryChartPanel: React.FC<CategoryChartPanelProps> = ({
               <div className="text-right">
                 <span className="text-[9px] text-neutral-400 dark:text-neutral-500 block font-sans font-bold uppercase tracking-wider">Total Gasto</span>
                 <span className="font-extrabold text-neutral-800 dark:text-white">
-                  R$ {stats.totalSpent.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                  R$ {formatMoneyBR(stats.totalSpent)}
                 </span>
               </div>
               <div className="text-right border-l border-neutral-150 dark:border-white/[0.08] pl-4">
                 <span className="text-[9px] text-emerald-500 block font-sans font-bold uppercase tracking-wider">Economizado ({stats.savingsPercentage.toFixed(0)}%)</span>
                 <span className="font-extrabold text-emerald-600 dark:text-emerald-400 flex items-center gap-0.5">
                   <TrendingDown className="w-3.5 h-3.5 inline" />
-                  R$ {stats.totalSavings.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                  R$ {formatMoneyBR(stats.totalSavings)}
                 </span>
               </div>
             </div>
@@ -416,7 +417,7 @@ export const CategoryChartPanel: React.FC<CategoryChartPanelProps> = ({
                     </span>
                     <div className="mt-2.5">
                       <h4 className="text-xl font-black text-neutral-800 dark:text-white font-mono leading-none">
-                        R$ {stats.totalSpent.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                        R$ {formatMoneyBR(stats.totalSpent)}
                       </h4>
                       <p className="text-[10px] text-neutral-400 dark:text-neutral-500 font-semibold mt-1">
                         Soma real paga considerando todos os descontos
@@ -432,7 +433,7 @@ export const CategoryChartPanel: React.FC<CategoryChartPanelProps> = ({
                     </span>
                     <div className="mt-2.5">
                       <h4 className="text-xl font-black text-emerald-600 dark:text-emerald-400 font-mono leading-none flex items-baseline gap-1.5">
-                        R$ {stats.totalSavings.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                        R$ {formatMoneyBR(stats.totalSavings)}
                         <span className="text-xs font-black bg-emerald-500/10 dark:bg-emerald-500/20 px-1.5 py-0.5 rounded text-emerald-500">
                           {stats.savingsPercentage.toFixed(0)}%
                         </span>
@@ -451,7 +452,7 @@ export const CategoryChartPanel: React.FC<CategoryChartPanelProps> = ({
                     </span>
                     <div className="mt-2.5">
                       <h4 className="text-xl font-black text-neutral-800 dark:text-white font-mono leading-none">
-                        R$ {stats.avgPurchase.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                        R$ {formatMoneyBR(stats.avgPurchase)}
                       </h4>
                       <p className="text-[10px] text-neutral-400 dark:text-neutral-500 font-semibold mt-1">
                         Média de investimento por compra cadastrada
@@ -467,7 +468,7 @@ export const CategoryChartPanel: React.FC<CategoryChartPanelProps> = ({
                     </span>
                     <div className="mt-2.5">
                       <h4 className="text-xl font-black text-neutral-800 dark:text-white font-mono leading-none truncate max-w-[200px]" title={stats.maxPurchase?.name}>
-                        R$ {stats.maxPurchase ? stats.maxPurchase.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '0,00'}
+                        R$ {stats.maxPurchase ? formatMoneyBR(stats.maxPurchase.value) : '0,00'}
                       </h4>
                       <p className="text-[10px] text-neutral-400 dark:text-neutral-500 font-semibold mt-1 truncate">
                         {stats.maxPurchase ? stats.maxPurchase.name : 'Nenhuma compra'}
@@ -546,7 +547,7 @@ export const CategoryChartPanel: React.FC<CategoryChartPanelProps> = ({
                                 fontSize={9} 
                                 tickLine={false} 
                                 axisLine={false}
-                                tickFormatter={(val) => `R$${val}`}
+                                tickFormatter={(val) => `R$ ${formatMoneyBR(Number(val))}`}
                               />
                               <Tooltip content={<CustomTooltip />} cursor={{ fill: 'rgba(99, 102, 241, 0.04)' }} />
                               <Bar 
@@ -613,7 +614,7 @@ export const CategoryChartPanel: React.FC<CategoryChartPanelProps> = ({
                                 fontSize={9} 
                                 tickLine={false} 
                                 axisLine={false}
-                                tickFormatter={(val) => `R$${val}`}
+                                tickFormatter={(val) => `R$ ${formatMoneyBR(Number(val))}`}
                               />
                               <Tooltip content={<CustomTooltip />} />
                               <Area 
@@ -670,7 +671,7 @@ export const CategoryChartPanel: React.FC<CategoryChartPanelProps> = ({
                               fontSize={9} 
                               tickLine={false} 
                               axisLine={false}
-                              tickFormatter={(val) => `R$${val}`}
+                              tickFormatter={(val) => `R$ ${formatMoneyBR(Number(val))}`}
                             />
                             <Tooltip content={<CustomTooltip />} />
                             <Legend 
@@ -727,12 +728,12 @@ export const CategoryChartPanel: React.FC<CategoryChartPanelProps> = ({
                               
                               <div className="flex flex-col items-end shrink-0 font-mono">
                                 <span className="text-neutral-800 dark:text-neutral-200 font-bold">
-                                  R$ {cat.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  R$ {formatMoneyBR(cat.value)}
                                 </span>
                                 <div className="flex items-center gap-1.5 text-[9px] text-neutral-400 dark:text-neutral-500 font-bold">
-                                  <span>{cat.percentage.toFixed(1)}% do total</span>
+                                  <span>{cat.percentage.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}% do total</span>
                                   {cat.savings > 0 && (
-                                    <span className="text-emerald-500 font-black">(-R${cat.savings.toFixed(0)})</span>
+                                    <span className="text-emerald-500 font-black">(-R${formatMoneyBR(cat.savings)})</span>
                                   )}
                                 </div>
                               </div>
@@ -765,11 +766,11 @@ export const CategoryChartPanel: React.FC<CategoryChartPanelProps> = ({
                         <p className="text-[11px] text-neutral-600 dark:text-neutral-300 leading-relaxed font-semibold">
                           {stats.totalSavings > 0 ? (
                             <span>
-                              Incrível! Você já economizou um total de <strong className="text-emerald-600 dark:text-emerald-400 font-mono">R$ {stats.totalSavings.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}</strong> nesta seleção de filtros, representando <strong className="font-mono">{stats.savingsPercentage.toFixed(1)}%</strong> de desconto obtido sobre o preço original de venda!
+                              Incrível! Você já economizou um total de <strong className="text-emerald-600 dark:text-emerald-400 font-mono">R$ {formatMoneyBR(stats.totalSavings)}</strong> nesta seleção de filtros, representando <strong className="font-mono">{stats.savingsPercentage.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%</strong> de desconto obtido sobre o preço original de venda!
                             </span>
                           ) : (
                             <span>
-                              Suas compras ativas estão totalizando <strong className="font-mono">R$ {stats.totalSpent.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}</strong>. Adicione cupons ou registre preços originais para acompanhar sua economia média e taxas de descontos obtidos!
+                              Suas compras ativas estão totalizando <strong className="font-mono">R$ {formatMoneyBR(stats.totalSpent)}</strong>. Adicione cupons ou registre preços originais para acompanhar sua economia média e taxas de descontos obtidos!
                             </span>
                           )}
                         </p>

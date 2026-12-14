@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { db, auth } from '../firebase';
 import { collection, doc, onSnapshot, setDoc, deleteDoc, getDocsFromServer, enableNetwork, waitForPendingWrites } from 'firebase/firestore';
-import { safeParse, safeSetItem, safeGetItem, safeRemoveItem, orderPurchaseStatuses, syncBundledPurchaseDelivery } from '../lib/utils';
+import { safeParse, safeSetItem, safeGetItem, safeRemoveItem, orderPurchaseStatuses, syncBundledPurchaseDelivery, localCalendarDate, calendarDateKey } from '../lib/utils';
 import { handleFirestoreError, OperationType } from '../utils/firebaseErrors';
 import { applyPlatformMutation, changedFields, type PlatformMutation } from '../lib/platformMutations';
 import { collectPlatformMedia, hydratePlatformMedia, replaceKnownMedia, isMediaDocument, estimateFirestoreBytes, mapMediaStrings } from '../lib/platformMedia';
@@ -1198,7 +1198,7 @@ export function useStorage() {
     validatePurchaseData(purchase.productName, purchase.originalPrice, purchase.finalPrice);
     const newPurchase: Purchase = syncBundledPurchaseDelivery({
       ...purchase, id: `pur-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
-      date: purchase.date || new Date().toISOString()
+      date: calendarDateKey(purchase.date) || localCalendarDate()
     });
     const plat = platformsRef.current.find(p => p.id === platformId);
     if (!plat) return newPurchase;

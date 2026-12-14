@@ -1,4 +1,4 @@
-import { safeUrl, nextPurchaseStatus, localCalendarDate, formatCalendarDateBR } from "../lib/utils";
+import { safeUrl, nextPurchaseStatus, localCalendarDate, formatCalendarDateBR, calendarDateKey, formatMoneyBR } from "../lib/utils";
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -518,24 +518,20 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     }
 
     // Date Range Filter
-    if (startDate) {
-      const start = new Date(startDate);
-      start.setHours(0, 0, 0, 0);
-      result = result.filter((p) => new Date(p.date) >= start);
-    }
-    if (endDate) {
-      const end = new Date(endDate);
-      end.setHours(23, 59, 59, 999);
-      result = result.filter((p) => new Date(p.date) <= end);
+    if (startDate || endDate) {
+      result = result.filter(p => {
+        const day = calendarDateKey(p.date);
+        return !!day && (!startDate || day >= startDate) && (!endDate || day <= endDate);
+      });
     }
 
     // Sorting
     result.sort((a, b) => {
       if (sortOrder === 'date_desc') {
-        return new Date(b.date).getTime() - new Date(a.date).getTime();
+        return calendarDateKey(b.date).localeCompare(calendarDateKey(a.date));
       }
       if (sortOrder === 'date_asc') {
-        return new Date(a.date).getTime() - new Date(b.date).getTime();
+        return calendarDateKey(a.date).localeCompare(calendarDateKey(b.date));
       }
       if (sortOrder === 'price_desc') {
         return b.finalPrice - a.finalPrice;
@@ -850,7 +846,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                   <label className="text-[10px] font-bold text-neutral-400 uppercase">De (Data Inicial)</label>
                   <div className="relative">
                     <input
-                      type="date"
+                      type="date" lang="pt-BR"
                       value={startDate}
                       onChange={(e) => setStartDate(e.target.value)}
                       className="w-full h-10 px-3 rounded-lg border border-neutral-200 text-xs bg-neutral-50 text-neutral-700 dark:bg-[#000000] dark:border-white/[0.08] dark:text-neutral-300 focus:outline-none focus:border-indigo-500 cursor-pointer appearance-none"
@@ -863,7 +859,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                   <label className="text-[10px] font-bold text-neutral-400 uppercase">Até (Data Final)</label>
                   <div className="relative">
                     <input
-                      type="date"
+                      type="date" lang="pt-BR"
                       value={endDate}
                       onChange={(e) => setEndDate(e.target.value)}
                       className="w-full h-10 px-3 rounded-lg border border-neutral-200 text-xs bg-neutral-50 text-neutral-700 dark:bg-[#000000] dark:border-white/[0.08] dark:text-neutral-300 focus:outline-none focus:border-indigo-500 cursor-pointer appearance-none"
@@ -936,7 +932,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                         </button>
                       )}
                       <span className="font-mono text-[10px] text-neutral-500 font-bold uppercase tracking-tighter">
-                        {new Date(purchase.date).toLocaleDateString('pt-BR')}
+                        {formatCalendarDateBR(purchase.date)}
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-hide max-w-[70%]">
@@ -1120,7 +1116,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                                 <div className="flex items-center gap-3">
                                   {hasPrice && (
                                     <span className="text-indigo-600 dark:text-indigo-400 font-bold font-mono">
-                                      R$ {(item.price || 0).toFixed(2).replace('.', ',')}
+                                      R$ {formatMoneyBR(item.price || 0)}
                                     </span>
                                   )}
                                 </div>
@@ -1135,7 +1131,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                     <div className="flex flex-wrap items-center gap-4 text-[11px] text-neutral-500 dark:text-neutral-400">
                       <div className="flex items-center gap-1.5">
                         <Calendar className="w-3.5 h-3.5 text-indigo-500/80" />
-                        <span>Comprado: <span className="font-bold text-neutral-700 dark:text-neutral-200">{new Date(purchase.date).toLocaleDateString('pt-BR')}</span></span>
+                        <span>Comprado: <span className="font-bold text-neutral-700 dark:text-neutral-200">{formatCalendarDateBR(purchase.date)}</span></span>
                       </div>
                       {purchase.deliveryDate && (
                         <div className="flex items-center gap-1.5">
@@ -1183,11 +1179,11 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                       <div className="shrink-0 flex flex-col items-end">
                         {purchase.discount > 0 && (
                           <span className="text-[10px] text-rose-500 font-bold line-through font-mono opacity-80 mb-0.5">
-                            R$ {purchase.originalPrice.toFixed(2)}
+                            R$ {formatMoneyBR(purchase.originalPrice)}
                           </span>
                         )}
                         <span className="text-lg font-black text-indigo-600 dark:text-blue-400 font-mono tracking-tighter">
-                          R$ {purchase.finalPrice.toFixed(2)}
+                          R$ {formatMoneyBR(purchase.finalPrice)}
                         </span>
                       </div>
                     </div>
