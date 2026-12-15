@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { resizePurchaseImage } from "../utils/imageHelper";
 import { localCalendarDate, calendarDateKey, formatMoneyBR } from '../lib/utils';
 import { Platform, Profile, Purchase, PurchaseStatus, Tag, Status, BundleItem } from '../types';
-import { X, ShoppingBag, Link, CreditCard, Receipt, AlignLeft, Trash2, Image as ImageIcon, Upload, Loader2, Sparkles, ExternalLink, Plus, Settings2, Check, Pencil, Palette, Building2, CreditCard as CardIcon, Search } from 'lucide-react';
+import { X, ShoppingBag, Link, CreditCard, Receipt, AlignLeft, Trash2, Image as ImageIcon, Upload, Loader2, Sparkles, ExternalLink, Plus, Settings2, Check, Pencil, Palette, Building2, CreditCard as CardIcon, Search, ChevronDown } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useToast } from '../context/ToastContext';
 import { FullScreenCarousel } from './FullScreenCarousel';
@@ -127,6 +127,8 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
 
   // Form states
   const [selectedProfileId, setSelectedProfileId] = useState('');
+  const [profilePickerOpen, setProfilePickerOpen] = useState(false);
+  const [profileSearch, setProfileSearch] = useState('');
   const [productLink, setProductLink] = useState('');
   const [productName, setProductName] = useState('');
   const [status, setStatus] = useState<PurchaseStatus>('pedido_feito');
@@ -572,6 +574,8 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
 
   // Load purchase or reset defaults
   useEffect(() => {
+    setProfilePickerOpen(false);
+    setProfileSearch('');
     setShowDeleteConfirm(false);
     setIsManagingTags(false);
     setEditingTagId(null);
@@ -1347,6 +1351,58 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
 
   if (!isOpen || !platform) return null;
 
+  const renderBuyerIdentity = (prof: Profile) => (
+    <>
+      <AvatarFrame profileId={prof.id} settings={prof.avatarFrame} size={28} className="shrink-0">
+                        <div
+                          className="w-full h-full rounded-full flex items-center justify-center text-[10px] font-bold text-white uppercase shadow-sm overflow-hidden"
+                          style={{
+                            backgroundColor:
+                              (prof.avatar.type === 'image' || (prof.avatar.value && (prof.avatar.value.startsWith('http') || prof.avatar.value.startsWith('data:') || prof.avatar.value.startsWith('blob:') || prof.avatar.value.startsWith('/')))) && prof.avatar.value
+                                ? 'transparent'
+                                : prof.avatar.bgColor || (prof.avatar.type === 'color' ? prof.avatar.value : '#4f46e5'),
+                          }}
+                        >
+                          {(() => {
+                            const av = prof.avatar;
+                            const isImg = av?.type === 'image' || (av?.value && (
+                              av.value.startsWith('http') ||
+                              av.value.startsWith('data:') ||
+                              av.value.startsWith('blob:') ||
+                              av.value.startsWith('/')
+                            ));
+                            const isEmoji = av?.type === 'emoji' || (!isImg && !av?.value?.startsWith('#') && av?.value && av.value.length <= 8);
+                            if (isImg && av?.value) {
+                              return (
+                                <SmartImage
+                                  src={av.value}
+                                  alt={prof.name}
+                                  className="w-full h-full object-cover rounded-full"
+                                  style={{ transform: `scale(${av.zoom || 1})` }}
+                                />
+                              );
+                            }
+                            if (isEmoji && av?.value) {
+                              return av.value;
+                            }
+                            return prof.name.slice(0, 1).toUpperCase();
+                          })()}
+                        </div>
+                        </AvatarFrame>
+      <span className="min-w-0 flex-1 text-left">
+        <span className="block break-words font-bold">{prof.name}</span>
+        {(prof.email || prof.username) && (
+          <span className="block text-[10px] font-normal opacity-80 [overflow-wrap:anywhere]">{prof.email || prof.username}</span>
+        )}
+      </span>
+    </>
+  );
+  const selectedBuyer = platform.profiles.find(prof => prof.id === selectedProfileId);
+  const normalizeBuyerSearch = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const buyerQuery = normalizeBuyerSearch(profileSearch.trim());
+  const visibleBuyers = platform.profiles.filter(prof => !buyerQuery ||
+    [prof.name, prof.email, prof.username].some(value => normalizeBuyerSearch(value || '').includes(buyerQuery)));
+
   return (
     <div className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-2 sm:p-4 backdrop-blur-sm select-none">
       <motion.div
@@ -1408,60 +1464,42 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
                   )}
                 </div>
               ) : (
-                <div className="flex flex-wrap gap-2">
-                  {platform.profiles.map((prof, idx) => {
-                    const isSel = selectedProfileId === prof.id;
-                    return (
-                      <button
-                        key={`profile-sel-${prof.id}-${idx}`}
-                        type="button"
-                        onClick={() => setSelectedProfileId(prof.id)}
-                        className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-2.5 transition-all cursor-pointer border ${
-                          isSel
-                            ? 'bg-indigo-600 text-white border-indigo-500 shadow-md shadow-indigo-600/20'
-                            : 'bg-white dark:bg-[#050505] text-neutral-600 dark:text-neutral-400 border-neutral-200 dark:border-[#2a2d40] hover:border-indigo-400 dark:hover:border-indigo-500/50'
-                        }`}
-                      >
-                        <AvatarFrame profileId={prof.id} settings={prof.avatarFrame} size={28} className="shrink-0">
-                        <div
-                          className="w-full h-full rounded-full flex items-center justify-center text-[10px] font-bold text-white uppercase shadow-sm overflow-hidden"
-                          style={{
-                            backgroundColor:
-                              (prof.avatar.type === 'image' || (prof.avatar.value && (prof.avatar.value.startsWith('http') || prof.avatar.value.startsWith('data:') || prof.avatar.value.startsWith('blob:') || prof.avatar.value.startsWith('/')))) && prof.avatar.value
-                                ? 'transparent'
-                                : prof.avatar.bgColor || (prof.avatar.type === 'color' ? prof.avatar.value : '#4f46e5'),
-                          }}
-                        >
-                          {(() => {
-                            const av = prof.avatar;
-                            const isImg = av?.type === 'image' || (av?.value && (
-                              av.value.startsWith('http') ||
-                              av.value.startsWith('data:') ||
-                              av.value.startsWith('blob:') ||
-                              av.value.startsWith('/')
-                            ));
-                            const isEmoji = av?.type === 'emoji' || (!isImg && !av?.value?.startsWith('#') && av?.value && av.value.length <= 8);
-                            if (isImg && av?.value) {
-                              return (
-                                <SmartImage
-                                  src={av.value}
-                                  alt={prof.name}
-                                  className="w-full h-full object-cover rounded-full"
-                                  style={{ transform: `scale(${av.zoom || 1})` }}
-                                />
-                              );
-                            }
-                            if (isEmoji && av?.value) {
-                              return av.value;
-                            }
-                            return prof.name.slice(0, 1).toUpperCase();
-                          })()}
-                        </div>
-                        </AvatarFrame>
-                        <span className="min-w-0 text-left"><span className="block">{prof.name}</span>{prof.email && platform.profiles.filter(p => p.name.trim().toLowerCase() === prof.name.trim().toLowerCase()).length > 1 && <span className="block text-[10px] font-normal opacity-80 break-all">{prof.email}</span>}</span>
-                      </button>
-                    );
-                  })}
+                <div className="min-w-0 flex flex-col gap-2">
+                  <button
+                    type="button"
+                    aria-label="Escolher perfil que comprou"
+                    aria-expanded={profilePickerOpen}
+                    aria-controls="purchase-buyer-options"
+                    onClick={() => { setProfilePickerOpen(!profilePickerOpen); setProfileSearch(''); }}
+                    className="w-full min-w-0 flex items-center gap-3 px-3 py-2.5 rounded-xl border border-indigo-500/50 bg-indigo-50/60 text-indigo-800 dark:bg-indigo-500/10 dark:text-indigo-100 text-xs transition-colors hover:border-indigo-500"
+                  >
+                    {selectedBuyer ? renderBuyerIdentity(selectedBuyer) : <span className="flex-1 text-left">Selecionar conta</span>}
+                    <ChevronDown className={`w-4 h-4 shrink-0 text-indigo-500 transition-transform ${profilePickerOpen ? 'rotate-180' : ''}`} />
+                  </button>
+                  {profilePickerOpen && (
+                    <div id="purchase-buyer-options" className="min-w-0 rounded-xl border border-neutral-200 dark:border-[#2a2d40] bg-white dark:bg-[#111219] p-2 flex flex-col gap-2">
+                      <div className="flex items-center gap-2 rounded-lg border border-neutral-200 dark:border-[#2a2d40] px-2.5">
+                        <Search className="w-4 h-4 shrink-0 text-neutral-400" />
+                        <input type="search" aria-label="Buscar perfil ou e-mail" placeholder="Buscar perfil ou e-mail..." value={profileSearch}
+                          onChange={e => setProfileSearch(e.target.value)}
+                          className="w-full min-w-0 py-2.5 text-xs bg-transparent text-neutral-800 dark:text-neutral-200 placeholder:text-neutral-400 outline-none" />
+                      </div>
+                      <div role="region" aria-label="Perfis disponíveis" tabIndex={0} className="max-h-[min(35vh,240px)] overflow-y-auto overflow-x-hidden flex flex-col gap-1.5 pr-1">
+                        {visibleBuyers.length === 0 && <p className="p-3 text-xs text-center text-neutral-500 dark:text-neutral-400">Nenhum perfil encontrado.</p>}
+                        {visibleBuyers.map(prof => {
+                          const isSel = selectedProfileId === prof.id;
+                          return (
+                            <button key={prof.id} type="button" aria-pressed={isSel}
+                              onClick={() => { setSelectedProfileId(prof.id); setProfilePickerOpen(false); setProfileSearch(''); }}
+                              className={`w-full min-w-0 shrink-0 flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs border text-left transition-colors ${isSel ? 'border-indigo-500 bg-indigo-50 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-100' : 'border-neutral-200 dark:border-[#2a2d40] text-neutral-700 dark:text-neutral-300 hover:border-indigo-400'}`}>
+                              {renderBuyerIdentity(prof)}
+                              {isSel && <Check className="w-4 h-4 shrink-0 text-indigo-500" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
