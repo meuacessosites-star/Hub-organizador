@@ -1800,10 +1800,9 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
                               }}
                               aria-label={`Remover item ${index + 1}`}
                               title={pullingBundleIndices.size > 0 ? 'Aguarde a busca de imagens terminar' : `Remover item ${index + 1}`}
-                              className="min-h-11 px-3 rounded-lg bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 flex items-center justify-center gap-1.5 text-xs font-semibold border border-rose-200 dark:border-rose-500/30 hover:bg-rose-600 hover:text-white active:scale-95 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-rose-500"
+                              className="w-8 h-8 shrink-0 rounded-md text-rose-600 dark:text-rose-400 flex items-center justify-center hover:bg-rose-100 dark:hover:bg-rose-500/15 active:bg-rose-100 dark:active:bg-rose-500/15 active:scale-95 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-rose-500"
                             >
                               <Trash2 className="w-4 h-4" aria-hidden="true" />
-                              Remover
                             </button>
                           </div>
                           
