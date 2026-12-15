@@ -1787,17 +1787,25 @@ export const RegisterPurchaseModal: React.FC<RegisterPurchaseModalProps> = ({
                     {bundleItems.map((item, index) => {
                       return (
                         <div key={`bundle-item-${index}-${item.id ? `${item.id}-${index}` : index}`} className="flex flex-col gap-2 bg-white dark:bg-[#0a0a0a] p-3 rounded-xl border border-neutral-200 dark:border-neutral-800 relative group">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const newItems = bundleItems.filter((_, i) => i !== index);
-                              setBundleItems(newItems);
-                              setBundlePriceMode('items');
-                            }}
-                            className="absolute -top-2.5 -right-2.5 w-6 h-6 rounded-full bg-rose-100 dark:bg-rose-900/30 text-rose-500 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow-sm border border-rose-200 dark:border-rose-800 hover:bg-rose-500 hover:text-white"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                              Item {index + 1}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={pullingBundleIndices.size > 0}
+                              onClick={() => {
+                                setBundleItems(previous => previous.filter((_, i) => i !== index));
+                                setBundlePriceMode('items');
+                              }}
+                              aria-label={`Remover item ${index + 1}`}
+                              title={pullingBundleIndices.size > 0 ? 'Aguarde a busca de imagens terminar' : `Remover item ${index + 1}`}
+                              className="min-h-11 px-3 rounded-lg bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 flex items-center justify-center gap-1.5 text-xs font-semibold border border-rose-200 dark:border-rose-500/30 hover:bg-rose-600 hover:text-white active:scale-95 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-rose-500"
+                            >
+                              <Trash2 className="w-4 h-4" aria-hidden="true" />
+                              Remover
+                            </button>
+                          </div>
                           
                           <div className="flex flex-col gap-2 w-full">
                             <input
