@@ -709,11 +709,6 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
                                 <div>
                                   <span className="font-bold text-neutral-800 dark:text-neutral-100 text-xs tracking-wide flex items-center gap-1.5 flex-wrap">
                                     {highlightText(profile.name, searchQuery)}
-                                    {isActiveMatch && (
-                                      <span className="px-1.5 py-0.5 rounded-full bg-indigo-500 text-white text-[8px] font-extrabold uppercase tracking-wider animate-pulse select-none">
-                                        Foco
-                                      </span>
-                                    )}
                                   </span>
                                   {platform.url && (
                                     <div className="flex items-center gap-1 mt-0.5 text-neutral-400 dark:text-neutral-300">
