@@ -295,7 +295,31 @@ export default function App() {
     setActiveMatchIndex(0);
   }, [searchQuery]);
 
+  const purchaseSearchMatches = useMemo(() => {
+    if (!searchQuery.trim()) return [];
+    const q = searchQuery.toLocaleLowerCase('pt-BR').trim();
+    const matches: Array<{ platformId: string; purchaseId: string }> = [];
+    userPlatforms.forEach(platform => {
+      platform.profiles.forEach(profile => {
+        (profile.purchases || []).forEach(purchase => {
+          const email = (profile.email || '').toLocaleLowerCase('pt-BR');
+          const found =
+            (purchase.productName || '').toLocaleLowerCase('pt-BR').includes(q) ||
+            !!purchase.bundleItems?.some(item => (item.name || '').toLocaleLowerCase('pt-BR').includes(q)) ||
+            (platform.name || '').toLocaleLowerCase('pt-BR').includes(q) ||
+            (purchase.notes || '').toLocaleLowerCase('pt-BR').includes(q) ||
+            email.includes(q) ||
+            !!purchase.tags?.some(tagId => categories.some(category => category.tags?.some(tag => tag.id === tagId && tag.name.toLocaleLowerCase('pt-BR').includes(q))));
+          if (found) matches.push({ platformId: platform.id, purchaseId: purchase.id });
+        });
+      });
+    });
+    return matches;
+  }, [userPlatforms, searchQuery, categories]);
+
   const activeMatch = searchMatches[activeMatchIndex] || null;
+  const activePurchaseMatch = purchaseSearchMatches[activeMatchIndex] || null;
+  const activeSearchCount = currentView === 'platforms' ? searchMatches.length : purchaseSearchMatches.length;
 
   // Navigate to the active search result after its platform/profile has expanded.
   useEffect(() => {
@@ -329,6 +353,12 @@ export default function App() {
       if (secondTimer) clearTimeout(secondTimer);
     };
   }, [activeMatch?.profileId, activeMatchIndex]);
+
+  useEffect(() => {
+    if (currentView === 'purchases' && activePurchaseMatch) {
+      setHighlightedPurchaseId(activePurchaseMatch.purchaseId);
+    }
+  }, [currentView, activePurchaseMatch?.purchaseId, activeMatchIndex]);
 
   // Counts of profiles in current subset
   const subsetAccountsCount = filteredPlatforms.reduce((acc, p) => acc + p.profiles.length, 0);
@@ -517,16 +547,18 @@ export default function App() {
             setSearchQuery={setSearchQuery}
             onNewPlatform={handleOpenNewPlatform}
             onMenuClick={handleOpenSidebarMobile}
-            searchMatchesCount={searchMatches.length}
+            searchMatchesCount={activeSearchCount}
             activeMatchIndex={activeMatchIndex}
             onPrevMatch={() => {
-              if (searchMatches.length > 0) {
-                setActiveMatchIndex((prev) => (prev - 1 + searchMatches.length) % searchMatches.length);
+              const count = currentView === 'platforms' ? searchMatches.length : purchaseSearchMatches.length;
+              if (count > 0) {
+                setActiveMatchIndex((prev) => (prev - 1 + count) % count);
               }
             }}
             onNextMatch={() => {
-              if (searchMatches.length > 0) {
-                setActiveMatchIndex((prev) => (prev + 1) % searchMatches.length);
+              const count = currentView === 'platforms' ? searchMatches.length : purchaseSearchMatches.length;
+              if (count > 0) {
+                setActiveMatchIndex((prev) => (prev + 1) % count);
               }
             }}
             onAuthAction={handleAuthAction}
@@ -767,6 +799,8 @@ export default function App() {
                     onAddPurchase={handleOpenAddPurchase}
                     highlightedPurchaseId={highlightedPurchaseId}
                     onClearHighlight={handleClearHighlight}
+                    globalSearchQuery={searchQuery}
+                    onGlobalSearchChange={setSearchQuery}
                     onDeletePurchase={deletePurchase}
                   />
                 </motion.div>
