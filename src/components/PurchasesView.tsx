@@ -49,6 +49,8 @@ interface PurchasesViewProps {
   onClearHighlight?: () => void;
   initialSearchQuery?: string;
   onClearInitialSearch?: () => void;
+  globalSearchQuery?: string;
+  onGlobalSearchChange?: (value: string) => void;
   onDeletePurchase: (platformId: string, purchaseId: string) => void;
 }
 
@@ -304,6 +306,8 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   onAddPurchase,
   highlightedPurchaseId,
   onClearHighlight,
+  globalSearchQuery = '',
+  onGlobalSearchChange,
   onDeletePurchase,
 }) => {
   const { addToast } = useToast();
@@ -341,7 +345,11 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   };
 
   // Filters State
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(globalSearchQuery);
+
+  React.useEffect(() => {
+    setSearch(globalSearchQuery);
+  }, [globalSearchQuery]);
 
   // Scroll to highlighted purchase
   React.useEffect(() => {
@@ -399,6 +407,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   // Nenhuma compra é modificada ou excluída por esta ação.
   const clearAllFilters = () => {
     setSearch('');
+    onGlobalSearchChange?.('');
     setPlatformFilter('todos');
     setProfileFilter('todos');
     setStatusFilter('todos');
@@ -643,7 +652,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
             <input
               type="text"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setSearch(e.target.value); onGlobalSearchChange?.(e.target.value); }}
               placeholder="Buscar produto, plataforma, e-mail ou observações..."
               className="w-full h-11 pl-10 pr-4 rounded-xl text-xs sm:text-sm bg-neutral-50 border border-neutral-200 text-neutral-800 placeholder-neutral-400 focus:outline-none focus:border-indigo-500 dark:bg-[#141414] dark:border-white/[0.06] dark:text-neutral-100 dark:placeholder-neutral-600 transition-all focus:ring-1 focus:ring-indigo-500/30"
             />
