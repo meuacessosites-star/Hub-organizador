@@ -300,22 +300,21 @@ export default function App() {
     const q = searchQuery.toLocaleLowerCase('pt-BR').trim();
     const matches: Array<{ platformId: string; purchaseId: string }> = [];
     userPlatforms.forEach(platform => {
-      platform.profiles.forEach(profile => {
-        (profile.purchases || []).forEach(purchase => {
-          const email = (profile.email || '').toLocaleLowerCase('pt-BR');
-          const found =
-            (purchase.productName || '').toLocaleLowerCase('pt-BR').includes(q) ||
-            !!purchase.bundleItems?.some(item => (item.name || '').toLocaleLowerCase('pt-BR').includes(q)) ||
-            (platform.name || '').toLocaleLowerCase('pt-BR').includes(q) ||
-            (purchase.notes || '').toLocaleLowerCase('pt-BR').includes(q) ||
-            email.includes(q) ||
-            !!purchase.tags?.some(tagId => categories.some(category => category.tags?.some(tag => tag.id === tagId && tag.name.toLocaleLowerCase('pt-BR').includes(q))));
-          if (found) matches.push({ platformId: platform.id, purchaseId: purchase.id });
-        });
+      platform.purchases.forEach(purchase => {
+        const profile = platform.profiles.find(item => item.id === purchase.profileId);
+        const email = (profile?.email || '').toLocaleLowerCase('pt-BR');
+        const found =
+          (purchase.productName || '').toLocaleLowerCase('pt-BR').includes(q) ||
+          !!purchase.bundleItems?.some(item => (item.name || '').toLocaleLowerCase('pt-BR').includes(q)) ||
+          (platform.name || '').toLocaleLowerCase('pt-BR').includes(q) ||
+          (purchase.notes || '').toLocaleLowerCase('pt-BR').includes(q) ||
+          email.includes(q) ||
+          !!purchase.tags?.some(tagId => tags.some(tag => tag.id === tagId && tag.name.toLocaleLowerCase('pt-BR').includes(q)));
+        if (found) matches.push({ platformId: platform.id, purchaseId: purchase.id });
       });
     });
     return matches;
-  }, [userPlatforms, searchQuery, categories]);
+  }, [userPlatforms, searchQuery, tags]);
 
   const activeMatch = searchMatches[activeMatchIndex] || null;
   const activePurchaseMatch = purchaseSearchMatches[activeMatchIndex] || null;
