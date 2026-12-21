@@ -15,6 +15,7 @@ import { ManageCategoriesModal } from './components/ManageCategoriesModal';
 import { ManageStatusesModal } from './components/ManageStatusesModal';
 import { getLogoUrl } from './utils/logoHelper';
 import { Profile, Purchase } from './types';
+import { getPlatformSearchMatches, scrollToSearchResult, type PurchaseSearchReport } from './lib/searchNavigation';
 import { motion, AnimatePresence } from 'motion/react';
 import { Inbox, LayoutGrid, ShoppingBag, ChevronRight, Sparkles, User } from 'lucide-react';
 import { useToast } from './context/ToastContext';
@@ -166,6 +167,8 @@ export default function App() {
   }, [selectedPlatformIds, deletePlatform, addToast]);
 
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
+  const [navigationRevision, setNavigationRevision] = useState(0);
+  const [purchaseSearchReport, setPurchaseSearchReport] = useState<PurchaseSearchReport>({ query: '', keys: [] });
   const [isSidebarOpenMobile, setIsSidebarOpenMobile] = useState(false);
   const [highlightedPurchaseId, setHighlightedPurchaseId] = useState<string | null>(null);
 
@@ -234,130 +237,74 @@ export default function App() {
     });
   }, [platforms, user]);
 
-  // Find dynamic counts
+  // A single result list drives Platform filtering, the count, and navigation.
+  const categoryPlatforms = useMemo(() => userPlatforms.filter(platform =>
+    selectedCategory === 'todas' || platform.categoryId === selectedCategory
+  ), [userPlatforms, selectedCategory]);
+
+  const searchMatches = useMemo(() =>
+    getPlatformSearchMatches(categoryPlatforms, categories, searchQuery),
+    [categoryPlatforms, categories, searchQuery]);
+
   const filteredPlatforms = useMemo(() => {
-    return userPlatforms.filter((plat) => {
-      // 1. Category Filter
-      if (selectedCategory !== 'todas' && plat.categoryId !== selectedCategory) {
-        return false;
-      }
+    if (!searchQuery.trim()) return categoryPlatforms;
+    const matchingPlatforms = new Set(searchMatches.map(match => match.platformId));
+    return categoryPlatforms.filter(platform => matchingPlatforms.has(platform.id));
+  }, [categoryPlatforms, searchMatches, searchQuery]);
 
-      // 2. Search Query Filter
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const platNameMatch = plat.name.toLowerCase().includes(q);
-        const categoryMatch = categories
-          .find((c) => c.id === plat.categoryId)
-          ?.name.toLowerCase()
-          .includes(q);
-        const profileMatch = plat.profiles.some(
-          (prof) =>
-            prof.name.toLowerCase().includes(q) ||
-            (prof.username?.toLowerCase().includes(q) ?? false) ||
-            prof.description?.toLowerCase().includes(q) ||
-            prof.accessLink?.toLowerCase().includes(q)
-        );
-        const purchaseMatch = plat.purchases.some((pur) =>
-          pur.productName.toLowerCase().includes(q)
-        );
+  // PurchasesView reports its actual visible, sorted results, including all filters.
+  const purchaseSearchKeys = purchaseSearchReport.query === searchQuery
+    ? purchaseSearchReport.keys : [];
+  const activeSearchCount = !searchQuery.trim() ? 0 :
+    currentView === 'platforms' ? searchMatches.length : purchaseSearchKeys.length;
+  const visibleMatchIndex = activeSearchCount
+    ? Math.min(activeMatchIndex, activeSearchCount - 1) : 0;
+  const activeMatch = currentView === 'platforms'
+    ? searchMatches[visibleMatchIndex] ?? null : null;
+  const activePurchaseKey = currentView === 'purchases' && searchQuery.trim()
+    ? purchaseSearchKeys[visibleMatchIndex] ?? null : null;
 
-        return platNameMatch || categoryMatch || profileMatch || purchaseMatch;
-      }
-
-      return true;
-    });
-  }, [userPlatforms, selectedCategory, searchQuery, categories]);
-
-  // Calculate search matches on filtered platforms
-  const searchMatches = useMemo(() => {
-    const matches: Array<{ platformId: string; profileId: string }> = [];
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
-      filteredPlatforms.forEach((plat) => {
-        const platNameMatch = plat.name.toLowerCase().includes(q);
-        plat.profiles.forEach((prof) => {
-          const profNameMatch = prof.name.toLowerCase().includes(q);
-          const usernameMatch = prof.username?.toLowerCase().includes(q) || false;
-          const descMatch = prof.description?.toLowerCase().includes(q) || false;
-          const linkMatch = prof.accessLink?.toLowerCase().includes(q) || false;
-
-          if (platNameMatch || profNameMatch || usernameMatch || descMatch || linkMatch) {
-            matches.push({ platformId: plat.id, profileId: prof.id });
-          }
-        });
-      });
-    }
-    return matches;
-  }, [filteredPlatforms, searchQuery]);
-
-  // Reset active match index when search query changes
   useEffect(() => {
     setActiveMatchIndex(0);
-  }, [searchQuery]);
+  }, [searchQuery, currentView]);
 
-  const purchaseSearchMatches = useMemo(() => {
-    if (!searchQuery.trim()) return [];
-    const q = searchQuery.toLocaleLowerCase('pt-BR').trim();
-    const matches: Array<{ platformId: string; purchaseId: string }> = [];
-    userPlatforms.forEach(platform => {
-      platform.purchases.forEach(purchase => {
-        const profile = platform.profiles.find(item => item.id === purchase.profileId);
-        const email = (profile?.email || '').toLocaleLowerCase('pt-BR');
-        const found =
-          (purchase.productName || '').toLocaleLowerCase('pt-BR').includes(q) ||
-          !!purchase.bundleItems?.some(item => (item.name || '').toLocaleLowerCase('pt-BR').includes(q)) ||
-          (platform.name || '').toLocaleLowerCase('pt-BR').includes(q) ||
-          (purchase.notes || '').toLocaleLowerCase('pt-BR').includes(q) ||
-          email.includes(q) ||
-          !!purchase.tags?.some(tagId => tags.some(tag => tag.id === tagId && tag.name.toLocaleLowerCase('pt-BR').includes(q)));
-        if (found) matches.push({ platformId: platform.id, purchaseId: purchase.id });
-      });
-    });
-    return matches;
-  }, [userPlatforms, searchQuery, tags]);
-
-  const activeMatch = searchMatches[activeMatchIndex] || null;
-  const activePurchaseMatch = purchaseSearchMatches[activeMatchIndex] || null;
-  const activeSearchCount = currentView === 'platforms' ? searchMatches.length : purchaseSearchMatches.length;
-
-  // Navigate to the active search result after its platform/profile has expanded.
+  // If a filter removes results, keep the index in the visible range.
   useEffect(() => {
-    if (!activeMatch) return;
+    setActiveMatchIndex(index => Math.min(index, Math.max(0, activeSearchCount - 1)));
+  }, [activeSearchCount]);
 
-    let firstTimer: ReturnType<typeof setTimeout> | undefined;
-    let secondTimer: ReturnType<typeof setTimeout> | undefined;
+  const navigateSearch = (direction: -1 | 1) => {
+    if (!activeSearchCount) return;
+    setActiveMatchIndex((visibleMatchIndex + direction + activeSearchCount) % activeSearchCount);
+    // Also navigate if there is only one result or it was manually collapsed.
+    setNavigationRevision(revision => revision + 1);
+  };
+
+  // Navigate only in the current view, after the transition/card expansion.
+  useEffect(() => {
+    if (!activeMatch && !activePurchaseKey) return;
+    let timer: ReturnType<typeof setTimeout>;
     let attempts = 0;
-    let cancelled = false;
-
-    const scrollToMatch = () => {
-      if (cancelled) return;
-      const element = document.getElementById(`profile-card-${activeMatch.profileId}`);
-      if (element) {
-        const header = document.querySelector('header');
-        const headerHeight = header?.getBoundingClientRect().height || 64;
-        const targetTop = element.getBoundingClientRect().top + window.scrollY - headerHeight - 20;
-        window.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
-        return;
+    const locate = () => {
+      let element: HTMLElement | null = null;
+      if (currentView === 'platforms' && activeMatch) {
+        const platformCard = document.getElementById(`platform-card-${activeMatch.platformId}`);
+        element = activeMatch.profileId
+          ? platformCard?.querySelector<HTMLElement>(`#${CSS.escape(`profile-card-${activeMatch.profileId}`)}`) ?? null
+          : platformCard;
+      } else if (currentView === 'purchases' && activePurchaseKey) {
+        element = Array.from(document.querySelectorAll<HTMLElement>('[data-search-purchase-key]'))
+          .find(card => card.dataset.searchPurchaseKey === activePurchaseKey) ?? null;
       }
-
-      // The matching platform may still be expanding; retry briefly before giving up.
-      attempts += 1;
-      if (attempts < 8) secondTimer = setTimeout(scrollToMatch, 120);
+      if (element && element.getBoundingClientRect().height > 0) {
+        scrollToSearchResult(element);
+      } else if (++attempts < 12) {
+        timer = setTimeout(locate, 100);
+      }
     };
-
-    firstTimer = setTimeout(scrollToMatch, 220);
-    return () => {
-      cancelled = true;
-      if (firstTimer) clearTimeout(firstTimer);
-      if (secondTimer) clearTimeout(secondTimer);
-    };
-  }, [activeMatch?.profileId, activeMatchIndex]);
-
-  useEffect(() => {
-    if (currentView === 'purchases' && activePurchaseMatch) {
-      setHighlightedPurchaseId(activePurchaseMatch.purchaseId);
-    }
-  }, [currentView, activePurchaseMatch?.purchaseId, activeMatchIndex]);
+    timer = setTimeout(locate, 380);
+    return () => clearTimeout(timer);
+  }, [currentView, activeMatch?.platformId, activeMatch?.profileId, activePurchaseKey, searchQuery, navigationRevision]);
 
   // Counts of profiles in current subset
   const subsetAccountsCount = filteredPlatforms.reduce((acc, p) => acc + p.profiles.length, 0);
@@ -475,6 +422,7 @@ export default function App() {
   };
 
   const handleGoToPurchase = (purchase: Purchase) => {
+    setSearchQuery('');
     setHighlightedPurchaseId(purchase.id);
     setCurrentView('purchases');
     // The actual scrolling will be handled inside PurchasesView when it mounts/updates
@@ -539,7 +487,7 @@ export default function App() {
         />
 
         {/* Main Content Area */}
-        <div className="flex-1 flex flex-col min-h-screen min-w-0 w-full overflow-x-clip">
+        <div className="flex-1 flex flex-col min-h-screen min-w-0 w-full pt-16 overflow-x-clip">
           {/* Header Bar */}
           <Header
             searchQuery={searchQuery}
@@ -547,19 +495,10 @@ export default function App() {
             onNewPlatform={handleOpenNewPlatform}
             onMenuClick={handleOpenSidebarMobile}
             searchMatchesCount={activeSearchCount}
-            activeMatchIndex={activeMatchIndex}
-            onPrevMatch={() => {
-              const count = currentView === 'platforms' ? searchMatches.length : purchaseSearchMatches.length;
-              if (count > 0) {
-                setActiveMatchIndex((prev) => (prev - 1 + count) % count);
-              }
-            }}
-            onNextMatch={() => {
-              const count = currentView === 'platforms' ? searchMatches.length : purchaseSearchMatches.length;
-              if (count > 0) {
-                setActiveMatchIndex((prev) => (prev + 1) % count);
-              }
-            }}
+            activeMatchIndex={visibleMatchIndex}
+            searchView={currentView}
+            onPrevMatch={() => navigateSearch(-1)}
+            onNextMatch={() => navigateSearch(1)}
             onAuthAction={handleAuthAction}
           />
 
@@ -768,7 +707,9 @@ export default function App() {
                               onEditPurchase={handleUpdatePurchaseDirect}
                               onGoToPurchaseInPanel={handleGoToPurchase}
                               searchQuery={searchQuery}
-                              activeMatchProfileId={activeMatch?.profileId}
+                              activeMatchProfileId={activeMatch?.platformId === plat.id ? activeMatch.profileId ?? undefined : undefined}
+                              isActiveSearchPlatform={activeMatch?.platformId === plat.id}
+                              searchNavigationRevision={navigationRevision}
                               currentUserUid={user?.uid}
                               isSelectionMode={showPlatformBulkSelect}
                               isSelected={selectedPlatformIds.has(plat.id)}
@@ -800,6 +741,8 @@ export default function App() {
                     onClearHighlight={handleClearHighlight}
                     globalSearchQuery={searchQuery}
                     onGlobalSearchChange={setSearchQuery}
+                    onSearchMatchesChange={setPurchaseSearchReport}
+                    activeSearchPurchaseKey={activePurchaseKey}
                     onDeletePurchase={deletePurchase}
                   />
                 </motion.div>

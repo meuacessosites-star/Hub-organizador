@@ -135,6 +135,8 @@ interface PlatformCardProps {
   onGoToPurchaseInPanel?: (purchase: Purchase) => void;
   searchQuery?: string;
   activeMatchProfileId?: string;
+  isActiveSearchPlatform?: boolean;
+  searchNavigationRevision?: number;
   currentUserUid?: string;
   isSelectionMode?: boolean;
   isSelected?: boolean;
@@ -177,6 +179,8 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
   onGoToPurchaseInPanel,
   searchQuery = '',
   activeMatchProfileId = '',
+  isActiveSearchPlatform = false,
+  searchNavigationRevision = 0,
   currentUserUid,
   isSelectionMode = false,
   isSelected = false,
@@ -279,46 +283,15 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
     preloadImages(imagesToPreload);
   }, [platform.logoUrl, platform.name, platform.url, platform.profiles, platform.purchases]);
 
-  // Auto-expand any profiles matching the search query
+  // Reveal the selected account, even when the user is on this card's Compras tab.
   React.useEffect(() => {
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
-      const matchingProfileIds = platform.profiles.filter((prof) => {
-        const platNameMatch = platform.name.toLowerCase().includes(q);
-        const profNameMatch = prof.name.toLowerCase().includes(q);
-        const usernameMatch = prof.username?.toLowerCase().includes(q) || false;
-        const emailMatch = prof.email?.toLowerCase().includes(q) || false;
-        const descMatch = prof.description?.toLowerCase().includes(q) || false;
-        const linkMatch = prof.accessLink?.toLowerCase().includes(q) || false;
-        return platNameMatch || profNameMatch || usernameMatch || emailMatch || descMatch || linkMatch;
-      }).map((p) => p.id);
-
-      if (matchingProfileIds.length > 0) {
-        setIsExpanded(true);
-        setCollapsedProfiles((prev) => {
-          const updated = { ...prev };
-          matchingProfileIds.forEach((id) => {
-            updated[id] = false; // Expand profile
-          });
-          return updated;
-        });
-      }
-    }
-  }, [searchQuery, platform.name, platform.profiles]);
-
-  // Ensure active match profile is expanded and platform card is open
-  React.useEffect(() => {
+    if (!isActiveSearchPlatform) return;
+    setIsExpanded(true);
     if (activeMatchProfileId) {
-      const hasActiveMatch = platform.profiles.some((p) => p.id === activeMatchProfileId);
-      if (hasActiveMatch) {
-        setIsExpanded(true);
-        setCollapsedProfiles((prev) => ({
-          ...prev,
-          [activeMatchProfileId]: false, // Expand active profile
-        }));
-      }
+      setActiveTab('contas');
+      setCollapsedProfiles(prev => ({ ...prev, [activeMatchProfileId]: false }));
     }
-  }, [activeMatchProfileId, platform.profiles]);
+  }, [isActiveSearchPlatform, activeMatchProfileId, searchQuery, searchNavigationRevision]);
 
   const isSystemGeneratedLogo = (url?: string | null): boolean => {
     if (!url) return true;
@@ -365,7 +338,7 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
       id={`platform-card-${platform.id}`}
       data-testid={`platform-card-${platform.id}`}
       className={`bg-white dark:bg-[#121212] border rounded-2xl overflow-hidden transition-all duration-500 shadow-sm dark:shadow-[0_4px_24px_rgba(0,0,0,0.5)] hover:shadow-md dark:hover:shadow-[0_12px_48px_rgba(0,0,0,0.7)] hover:border-neutral-300 dark:hover:border-white/[0.12] group ${
-        isSelectionMode && isSelected
+        (isSelectionMode && isSelected) || (isActiveSearchPlatform && !activeMatchProfileId)
           ? 'ring-2 ring-indigo-500/50 border-indigo-500 dark:border-indigo-500/70'
           : 'border-neutral-200 dark:border-white/[0.06]'
       }`}

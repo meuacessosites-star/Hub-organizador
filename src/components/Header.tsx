@@ -11,6 +11,7 @@ import { SmartImage } from './SmartImage';
 
 interface HeaderProps {
   searchQuery: string;
+  searchView: 'platforms' | 'purchases';
   setSearchQuery: (query: string) => void;
   onNewPlatform: () => void;
   onMenuClick?: () => void;
@@ -23,6 +24,7 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({
   searchQuery,
+  searchView,
   setSearchQuery,
   onNewPlatform,
   onMenuClick,
@@ -135,7 +137,7 @@ export const Header: React.FC<HeaderProps> = ({
   }, []);
 
   return (
-    <header className="h-16 border-b flex items-center justify-between px-4 sm:px-6 lg:px-8 bg-white border-neutral-200 dark:bg-[#0d0d0d] dark:border-white/5 sticky top-0 z-50 select-none shadow-sm dark:shadow-[0_2px_15px_rgba(0,0,0,0.6)]">
+    <header id="hub-search-header" className="fixed top-0 inset-x-0 lg:left-64 z-[45] h-16 border-b flex items-center justify-between px-4 sm:px-6 lg:px-8 bg-white border-neutral-200 dark:bg-[#0d0d0d] dark:border-white/5 select-none shadow-sm dark:shadow-[0_2px_15px_rgba(0,0,0,0.6)]">
       {/* Left Area: Menu Button + Search */}
       <div className="flex items-center gap-3 flex-1 mr-4 transition-all duration-300">
         {onMenuClick && (
@@ -170,7 +172,8 @@ export const Header: React.FC<HeaderProps> = ({
                 searchInputRef.current?.blur();
               }
             }}
-            placeholder="Buscar conta..."
+            placeholder={searchView === 'purchases' ? 'Buscar compra...' : 'Buscar conta...'}
+            aria-label={searchView === 'purchases' ? 'Buscar compras' : 'Buscar plataformas e contas'}
             className={`w-full h-10 pl-10 rounded-lg text-xs sm:text-sm bg-neutral-50 border border-neutral-200 text-neutral-800 placeholder-neutral-400 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all duration-200 dark:bg-[#141414] dark:border-white/[0.06] dark:text-neutral-100 dark:placeholder-neutral-500 ${
               searchQuery.trim() ? 'pr-[110px] sm:pr-[130px]' : 'pr-10 sm:pr-12'
             }`}
@@ -178,17 +181,18 @@ export const Header: React.FC<HeaderProps> = ({
           <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
             {searchQuery.trim() ? (
               <div className="flex items-center gap-1 sm:gap-1.5 bg-white dark:bg-[#1c1c1c] border border-neutral-200 dark:border-white/10 px-1.5 py-0.5 rounded-md shadow-sm animate-in fade-in zoom-in-95 duration-150">
+                <span aria-live="polite" className="text-[9px] sm:text-[10px] font-semibold text-neutral-500 dark:text-neutral-300 select-none">
+                  {searchMatchesCount ? activeMatchIndex + 1 : 0}/{searchMatchesCount}
+                </span>
                 {searchMatchesCount > 0 && (
                   <>
-                    <span className="text-[9px] sm:text-[10px] font-semibold text-neutral-500 dark:text-neutral-300 select-none">
-                      {activeMatchIndex + 1}/{searchMatchesCount}
-                    </span>
                     <div className="h-3 w-[1px] bg-neutral-200 dark:bg-neutral-700" />
                     <button
                       type="button"
                       onClick={onPrevMatch}
                       className="p-0.5 rounded hover:bg-neutral-100 dark:hover:bg-neutral-700 text-neutral-400 cursor-pointer transition-colors"
                       title="Anterior"
+                      aria-label="Resultado anterior"
                     >
                       <ChevronUp className="w-3.5 h-3.5" />
                     </button>
@@ -197,6 +201,7 @@ export const Header: React.FC<HeaderProps> = ({
                       onClick={onNextMatch}
                       className="p-0.5 rounded hover:bg-neutral-100 dark:hover:bg-neutral-700 text-neutral-400 cursor-pointer transition-colors"
                       title="Próximo"
+                      aria-label="Próximo resultado"
                     >
                       <ChevronDown className="w-3.5 h-3.5" />
                     </button>

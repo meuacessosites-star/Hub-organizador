@@ -156,12 +156,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {isOpenMobile && (
         <div
           onClick={onCloseMobile}
-          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-40 lg:hidden cursor-pointer transition-opacity duration-300"
+          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-[46] lg:hidden cursor-pointer transition-opacity duration-300"
         />
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-50 lg:z-auto lg:sticky lg:top-0 w-64 border-r flex flex-col justify-between h-screen transition-transform duration-300 select-none bg-slate-50 border-neutral-200/60 text-neutral-650 dark:bg-[#0d0d0d] dark:border-neutral-900/80 dark:text-neutral-200 shadow-xl lg:shadow-none ${
+        className={`fixed inset-y-0 left-0 z-50 lg:z-auto lg:sticky lg:top-0 w-64 shrink-0 border-r flex flex-col justify-between h-screen transition-transform duration-300 select-none bg-slate-50 border-neutral-200/60 text-neutral-650 dark:bg-[#0d0d0d] dark:border-neutral-900/80 dark:text-neutral-200 shadow-xl lg:shadow-none ${
           isOpenMobile ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >

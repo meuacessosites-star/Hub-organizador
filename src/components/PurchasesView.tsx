@@ -36,6 +36,7 @@ import { useToast } from '../context/ToastContext';
 import { PaymentMethodIcon, getPaymentMethodLabel } from './PaymentMethodIcon';
 import { ProfileAvatarDisplay } from './ProfileAvatarDisplay';
 import { BundleItemStatusPicker } from './BundleItemStatusPicker';
+import { purchaseMatchesSearch, purchaseSearchKey, scrollToSearchResult, type PurchaseSearchReport } from '../lib/searchNavigation';
 
 interface PurchasesViewProps {
   platforms: Platform[];
@@ -50,7 +51,9 @@ interface PurchasesViewProps {
   initialSearchQuery?: string;
   onClearInitialSearch?: () => void;
   globalSearchQuery?: string;
-  onGlobalSearchChange?: (value: string) => void;
+  onGlobalSearchChange: (value: string) => void;
+  onSearchMatchesChange: (report: PurchaseSearchReport) => void;
+  activeSearchPurchaseKey?: string | null;
   onDeletePurchase: (platformId: string, purchaseId: string) => void;
 }
 
@@ -308,6 +311,8 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   onClearHighlight,
   globalSearchQuery = '',
   onGlobalSearchChange,
+  onSearchMatchesChange,
+  activeSearchPurchaseKey,
   onDeletePurchase,
 }) => {
   const { addToast } = useToast();
@@ -344,33 +349,25 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     setShowPurchaseBulkDeleteConfirm(false);
   };
 
-  // Filters State
-  const [search, setSearch] = useState(globalSearchQuery);
+  // Both search inputs use the same controlled query, without a delayed copy.
+  const search = globalSearchQuery;
 
+  // Keep existing direct links from a platform to a purchase, separately from search.
   React.useEffect(() => {
-    setSearch(globalSearchQuery);
-  }, [globalSearchQuery]);
-
-  // Scroll to highlighted purchase
-  React.useEffect(() => {
-    if (highlightedPurchaseId) {
-      // Small delay to ensure the view has rendered
-      const timer = setTimeout(() => {
-        const element = document.getElementById(`purchase-card-${highlightedPurchaseId}`);
-        if (element) {
-          element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          
-          // Clear highlight after 3 seconds
-          const clearTimer = setTimeout(() => {
-            if (onClearHighlight) onClearHighlight();
-          }, 3000);
-          
-          return () => clearTimeout(clearTimer);
-        }
-      }, 300);
-      return () => clearTimeout(timer);
-    }
-  }, [highlightedPurchaseId, onClearHighlight]);
+    if (!highlightedPurchaseId || search.trim()) return;
+    let clearTimer: ReturnType<typeof setTimeout> | undefined;
+    const timer = setTimeout(() => {
+      const element = document.getElementById(`purchase-card-${highlightedPurchaseId}`);
+      if (element) {
+        scrollToSearchResult(element);
+        clearTimer = setTimeout(() => onClearHighlight?.(), 3000);
+      }
+    }, 380);
+    return () => {
+      clearTimeout(timer);
+      if (clearTimer) clearTimeout(clearTimer);
+    };
+  }, [highlightedPurchaseId, onClearHighlight, search]);
 
   const cycleStatus = (e: React.MouseEvent, platformId: string, purchase: Purchase) => {
     e.stopPropagation();
@@ -406,8 +403,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   // Limpa a busca, todos os filtros, a ordenação e qualquer seleção em massa.
   // Nenhuma compra é modificada ou excluída por esta ação.
   const clearAllFilters = () => {
-    setSearch('');
-    onGlobalSearchChange?.('');
+    onGlobalSearchChange('');
     setPlatformFilter('todos');
     setProfileFilter('todos');
     setStatusFilter('todos');
@@ -485,24 +481,9 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   const filteredPurchases = useMemo(() => {
     let result = [...allPurchases];
 
-    // Pesquisa também pelo e-mail do perfil associado à compra específica,
-    // identificado pelo ID para não misturar contas com o mesmo nome.
     if (search.trim()) {
-      const q = search.toLocaleLowerCase('pt-BR').trim();
-      const profileEmails = new Map<string, string>();
-      platforms.forEach(platform => {
-        platform.profiles.forEach(profile => {
-          profileEmails.set(`${platform.id}:${profile.id}`, profile.email || '');
-        });
-      });
-      result = result.filter(p =>
-        p.productName.toLocaleLowerCase('pt-BR').includes(q) ||
-        // Busca também por qualquer produto cadastrado em "Itens do conjunto".
-        !!p.bundleItems?.some(item => (item.name || '').toLocaleLowerCase('pt-BR').includes(q)) ||
-        p.platformName.toLocaleLowerCase('pt-BR').includes(q) ||
-        (p.notes || '').toLocaleLowerCase('pt-BR').includes(q) ||
-        (profileEmails.get(`${p.platformId}:${p.profileId}`) || '').toLocaleLowerCase('pt-BR').includes(q) ||
-        !!p.tags?.some(tId => tags.find(tag => tag.id === tId)?.name.toLocaleLowerCase('pt-BR').includes(q))
+      result = result.filter(purchase =>
+        purchaseMatchesSearch(purchase, platforms.find(p => p.id === purchase.platformId), tags, search)
       );
     }
 
@@ -553,6 +534,14 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
 
     return result;
   }, [allPurchases, platforms, search, platformFilter, profileFilter, statusFilter, tagFilter, tags, sortOrder, startDate, endDate]);
+
+  // The header navigates exactly the displayed cards, in their current sort order.
+  React.useEffect(() => {
+    onSearchMatchesChange({
+      query: search,
+      keys: search.trim() ? filteredPurchases.map(p => purchaseSearchKey(p.platformId, p.id)) : [],
+    });
+  }, [filteredPurchases, search, onSearchMatchesChange]);
 
   // Dynamic Bento stats calculation
   const stats = useMemo(() => {
@@ -652,7 +641,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
             <input
               type="text"
               value={search}
-              onChange={(e) => { setSearch(e.target.value); onGlobalSearchChange?.(e.target.value); }}
+              onChange={(e) => onGlobalSearchChange(e.target.value)}
               placeholder="Buscar produto, plataforma, e-mail ou observações..."
               className="w-full h-11 pl-10 pr-4 rounded-xl text-xs sm:text-sm bg-neutral-50 border border-neutral-200 text-neutral-800 placeholder-neutral-400 focus:outline-none focus:border-indigo-500 dark:bg-[#141414] dark:border-white/[0.06] dark:text-neutral-100 dark:placeholder-neutral-600 transition-all focus:ring-1 focus:ring-indigo-500/30"
             />
@@ -910,9 +899,11 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                 <motion.div
                   key={`pur-card-${purchase.platformId}-${purchase.id}-${pIdx}`}
                   id={`purchase-card-${purchase.id}`}
+                  data-search-purchase-key={purchaseSearchKey(purchase.platformId, purchase.id)}
                   layoutId={`purchase-card-${purchase.id}`}
                   className={`bg-white dark:bg-[#0d0d0d] border rounded-2xl overflow-hidden transition-all duration-300 shadow-sm dark:shadow-[0_15px_40px_rgba(0,0,0,0.5)] hover:shadow-lg dark:hover:shadow-[0_25px_60px_rgba(0,0,0,0.6)] hover:border-neutral-300 dark:hover:border-white/[0.1] flex flex-col group ${
-                    highlightedPurchaseId === purchase.id
+                    (activeSearchPurchaseKey === purchaseSearchKey(purchase.platformId, purchase.id) ||
+                      (!search.trim() && highlightedPurchaseId === purchase.id))
                       ? 'border-indigo-500 ring-2 ring-indigo-500/50 shadow-[0_0_20px_rgba(79,70,229,0.3)]'
                       : showPurchaseBulkSelect && selectedPurchaseKeys.has(`${purchase.platformId}:${purchase.id}`)
                         ? 'border-indigo-500 ring-2 ring-indigo-500/45 shadow-[0_0_15px_rgba(79,70,229,0.25)]'
