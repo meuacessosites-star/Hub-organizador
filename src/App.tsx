@@ -297,18 +297,38 @@ export default function App() {
 
   const activeMatch = searchMatches[activeMatchIndex] || null;
 
-  // Scroll active match into view
+  // Navigate to the active search result after its platform/profile has expanded.
   useEffect(() => {
-    if (activeMatch) {
-      const timer = setTimeout(() => {
-        const element = document.getElementById(`profile-card-${activeMatch.profileId}`);
-        if (element) {
-          element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
-      }, 150);
-      return () => clearTimeout(timer);
-    }
-  }, [activeMatch?.profileId]);
+    if (!activeMatch) return;
+
+    let firstTimer: ReturnType<typeof setTimeout> | undefined;
+    let secondTimer: ReturnType<typeof setTimeout> | undefined;
+    let attempts = 0;
+    let cancelled = false;
+
+    const scrollToMatch = () => {
+      if (cancelled) return;
+      const element = document.getElementById(`profile-card-${activeMatch.profileId}`);
+      if (element) {
+        const header = document.querySelector('header');
+        const headerHeight = header?.getBoundingClientRect().height || 64;
+        const targetTop = element.getBoundingClientRect().top + window.scrollY - headerHeight - 20;
+        window.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+        return;
+      }
+
+      // The matching platform may still be expanding; retry briefly before giving up.
+      attempts += 1;
+      if (attempts < 8) secondTimer = setTimeout(scrollToMatch, 120);
+    };
+
+    firstTimer = setTimeout(scrollToMatch, 220);
+    return () => {
+      cancelled = true;
+      if (firstTimer) clearTimeout(firstTimer);
+      if (secondTimer) clearTimeout(secondTimer);
+    };
+  }, [activeMatch?.profileId, activeMatchIndex]);
 
   // Counts of profiles in current subset
   const subsetAccountsCount = filteredPlatforms.reduce((acc, p) => acc + p.profiles.length, 0);
@@ -490,7 +510,7 @@ export default function App() {
         />
 
         {/* Main Content Area */}
-        <div className="flex-1 flex flex-col min-h-screen min-w-0 w-full overflow-x-hidden">
+        <div className="flex-1 flex flex-col min-h-screen min-w-0 w-full overflow-x-clip">
           {/* Header Bar */}
           <Header
             searchQuery={searchQuery}
