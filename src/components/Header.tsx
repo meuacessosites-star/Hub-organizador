@@ -135,7 +135,7 @@ export const Header: React.FC<HeaderProps> = ({
   }, []);
 
   return (
-    <header className="h-16 border-b flex items-center justify-between px-4 sm:px-6 lg:px-8 bg-white border-neutral-200 dark:bg-[#0d0d0d] dark:border-white/5 sticky top-0 z-10 select-none shadow-sm dark:shadow-[0_2px_15px_rgba(0,0,0,0.6)]">
+    <header className="h-16 border-b flex items-center justify-between px-4 sm:px-6 lg:px-8 bg-white border-neutral-200 dark:bg-[#0d0d0d] dark:border-white/5 sticky top-0 z-50 select-none shadow-sm dark:shadow-[0_2px_15px_rgba(0,0,0,0.6)]">
       {/* Left Area: Menu Button + Search */}
       <div className="flex items-center gap-3 flex-1 mr-4 transition-all duration-300">
         {onMenuClick && (
